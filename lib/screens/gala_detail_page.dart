@@ -13,6 +13,7 @@ import '../core/capture.dart';
 import '../core/constants.dart';
 import '../core/format.dart';
 import '../core/links.dart';
+import '../core/route_planner.dart';
 import '../core/schedule.dart';
 import '../models/expense.dart';
 import '../models/gala.dart';
@@ -108,9 +109,9 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
   }
 
   List<String> guestNames() => [
-        for (final person in widget.people)
-          if (gala.participantIds.contains(person.id)) person.name,
-      ];
+    for (final person in widget.people)
+      if (gala.participantIds.contains(person.id)) person.name,
+  ];
 
   /// Opens the phone's own "new event" screen, pre-filled, so the person only
   /// taps Save. Nothing is written to a file or shared.
@@ -162,7 +163,8 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
             XFile.fromData(
               Uint8List.fromList(utf8.encode(ics)),
               mimeType: 'text/calendar',
-              name: '${planFileName(gala.name).replaceAll(RegExp(r'\.\w+$'), '')}.ics',
+              name:
+                  '${planFileName(gala.name).replaceAll(RegExp(r'\.\w+$'), '')}.ics',
             ),
           ],
         ),
@@ -249,7 +251,9 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
               NearbySection(
                 api: widget.api,
                 latitude: gala.places.isEmpty ? 0 : gala.places.first.latitude,
-                longitude: gala.places.isEmpty ? 0 : gala.places.first.longitude,
+                longitude: gala.places.isEmpty
+                    ? 0
+                    : gala.places.first.longitude,
                 onAdd: addNearby,
                 isAdded: isAdded,
               ),
@@ -327,6 +331,18 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
   Future<void> apply(Gala updated) async {
     setState(() => gala = updated);
     await widget.onSave(updated);
+  }
+
+  /// Reorders the untimed stops with A* so the trip covers the least distance.
+  Future<void> optimizeRoute() async {
+    final plan = optimizeStops(gala.places, gala.date);
+    if (!plan.improved) {
+      message('Already the shortest route.');
+      return;
+    }
+    await apply(gala.copyWith(locations: plan.stops));
+    if (!mounted) return;
+    message('Saved ${plan.savedKm.toStringAsFixed(1)} km');
   }
 
   String nameOf(String id) {
@@ -415,9 +431,13 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
     final transfers = settle(balances(gala.expenses));
     buffer
       ..writeln()
-      ..writeln(transfers.isEmpty ? 'Everyone is settled up.' : 'Who owes who:');
+      ..writeln(
+        transfers.isEmpty ? 'Everyone is settled up.' : 'Who owes who:',
+      );
     for (final t in transfers) {
-      buffer.writeln('• ${nameOf(t.from)} owes ${nameOf(t.to)} ${money(t.amount)}');
+      buffer.writeln(
+        '• ${nameOf(t.from)} owes ${nameOf(t.to)} ${money(t.amount)}',
+      );
     }
     return buffer.toString().trimRight();
   }
@@ -476,10 +496,7 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
         const SizedBox(height: 12),
         Text(
           'Total ${money(total)}',
-          style: const TextStyle(
-            fontWeight: FontWeight.w800,
-            fontSize: 16,
-          ),
+          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
         ),
       ],
       if (expenses.isNotEmpty) ...[
@@ -631,7 +648,9 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
   List<Widget> locationWidgets() {
     final places = gala.places;
     if (places.isEmpty) {
-      return const [MessageCard('No location set yet. Tap the pencil to add one.')];
+      return const [
+        MessageCard('No location set yet. Tap the pencil to add one.'),
+      ];
     }
     final points = places
         .map((place) => LatLng(place.latitude, place.longitude))
@@ -702,6 +721,15 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
         ),
       ),
       const SizedBox(height: 10),
+      if (places.length >= 3)
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton.icon(
+            onPressed: optimizeRoute,
+            icon: const Icon(Icons.route_outlined),
+            label: const Text('Optimize route'),
+          ),
+        ),
       Card(
         child: Column(
           children: [
