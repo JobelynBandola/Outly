@@ -1,0 +1,230 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+import 'gala.dart';
+
+/// Access levels a gala owner can give to people they invite.
+const inviteRoles = ['editor', 'member', 'viewer'];
+
+const roleLabels = {
+  'owner': 'Owner',
+  'editor': 'Can edit',
+  'member': 'Chat & location',
+  'viewer': 'View only',
+};
+
+const roleHints = {
+  'editor': 'Can change the plan, chat and share location.',
+  'member': 'Can chat and share location, but not change the plan.',
+  'viewer': 'Can see the plan and read the chat only.',
+};
+
+/// Avatar colours people can pick for their profile.
+const avatarColors = [
+  0xFF2E7D32,
+  0xFF1565C0,
+  0xFF6A1B9A,
+  0xFFC62828,
+  0xFFEF6C00,
+  0xFF00838F,
+  0xFF4E342E,
+  0xFFAD1457,
+];
+
+class UserProfile {
+  const UserProfile({
+    required this.uid,
+    required this.displayName,
+    required this.email,
+    this.bio = '',
+    this.colorValue = 0xFF2E7D32,
+  });
+  final String uid;
+  final String displayName;
+  final String email;
+  final String bio;
+  final int colorValue;
+
+  factory UserProfile.fromDoc(
+    String uid,
+    Map<String, dynamic>? data,
+    String fallbackEmail,
+  ) {
+    final d = data ?? const <String, dynamic>{};
+    return UserProfile(
+      uid: uid,
+      displayName: d['displayName'] as String? ?? '',
+      email: d['email'] as String? ?? fallbackEmail,
+      bio: d['bio'] as String? ?? '',
+      colorValue: (d['color'] as num?)?.toInt() ?? avatarColors.first,
+    );
+  }
+}
+
+class GroupMember {
+  const GroupMember({
+    required this.uid,
+    required this.name,
+    required this.role,
+    required this.colorValue,
+  });
+  final String uid;
+  final String name;
+  final String role;
+  final int colorValue;
+
+  bool get isOwner => role == 'owner';
+
+  factory GroupMember.fromMap(String uid, Map<String, dynamic> map) =>
+      GroupMember(
+        uid: uid,
+        name: map['name'] as String? ?? 'Member',
+        role: map['role'] as String? ?? 'viewer',
+        colorValue: (map['color'] as num?)?.toInt() ?? avatarColors.first,
+      );
+}
+
+/// A gala that lives in Firestore so a group can see it, chat and share
+/// locations.
+class SharedGala {
+  const SharedGala({
+    required this.id,
+    required this.ownerId,
+    required this.name,
+    required this.data,
+    required this.members,
+    required this.updatedBy,
+    required this.updatedAtMs,
+  });
+  final String id;
+  final String ownerId;
+  final String name;
+  final Map<String, dynamic> data;
+  final List<GroupMember> members;
+  final String updatedBy;
+  final int updatedAtMs;
+
+  factory SharedGala.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
+    final d = doc.data() ?? const <String, dynamic>{};
+    final members = <GroupMember>[];
+    ((d['members'] as Map?) ?? const {}).forEach((key, value) {
+      members.add(
+        GroupMember.fromMap(
+          key as String,
+          (value as Map).cast<String, dynamic>(),
+        ),
+      );
+    });
+    members.sort((a, b) {
+      if (a.isOwner != b.isOwner) return a.isOwner ? -1 : 1;
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+    return SharedGala(
+      id: doc.id,
+      ownerId: d['ownerId'] as String? ?? '',
+      name: d['name'] as String? ?? '',
+      data: ((d['data'] as Map?) ?? const {}).cast<String, dynamic>(),
+      members: members,
+      updatedBy: d['updatedBy'] as String? ?? '',
+      updatedAtMs: (d['updatedAtMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  Gala toGala() => Gala.fromJson(data);
+
+  GroupMember? member(String? uid) {
+    for (final m in members) {
+      if (m.uid == uid) return m;
+    }
+    return null;
+  }
+
+  String roleOf(String? uid) => member(uid)?.role ?? '';
+  bool canEdit(String? uid) => const ['owner', 'editor'].contains(roleOf(uid));
+  bool canPost(String? uid) =>
+      const ['owner', 'editor', 'member'].contains(roleOf(uid));
+}
+
+class GroupInvite {
+  const GroupInvite({
+    required this.id,
+    required this.galaId,
+    required this.galaName,
+    required this.email,
+    required this.role,
+    required this.invitedByName,
+  });
+  final String id;
+  final String galaId;
+  final String galaName;
+  final String email;
+  final String role;
+  final String invitedByName;
+
+  factory GroupInvite.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
+    final d = doc.data() ?? const <String, dynamic>{};
+    return GroupInvite(
+      id: doc.id,
+      galaId: d['galaId'] as String? ?? '',
+      galaName: d['galaName'] as String? ?? '',
+      email: d['email'] as String? ?? '',
+      role: d['role'] as String? ?? 'viewer',
+      invitedByName: d['invitedByName'] as String? ?? '',
+    );
+  }
+}
+
+class ChatMessage {
+  const ChatMessage({
+    required this.id,
+    required this.senderId,
+    required this.senderName,
+    required this.text,
+    required this.sentAt,
+  });
+  final String id;
+  final String senderId;
+  final String senderName;
+  final String text;
+  final DateTime sentAt;
+
+  factory ChatMessage.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
+    final d = doc.data() ?? const <String, dynamic>{};
+    return ChatMessage(
+      id: doc.id,
+      senderId: d['senderId'] as String? ?? '',
+      senderName: d['senderName'] as String? ?? '',
+      text: d['text'] as String? ?? '',
+      // Null while the server timestamp is still pending on this device.
+      sentAt: (d['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+    );
+  }
+}
+
+class SharedLocation {
+  const SharedLocation({
+    required this.uid,
+    required this.name,
+    required this.colorValue,
+    required this.latitude,
+    required this.longitude,
+    required this.updatedAt,
+  });
+  final String uid;
+  final String name;
+  final int colorValue;
+  final double latitude;
+  final double longitude;
+  final DateTime updatedAt;
+
+  factory SharedLocation.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
+    final d = doc.data() ?? const <String, dynamic>{};
+    return SharedLocation(
+      uid: doc.id,
+      name: d['name'] as String? ?? 'Member',
+      colorValue: (d['color'] as num?)?.toInt() ?? avatarColors.first,
+      latitude: (d['lat'] as num?)?.toDouble() ?? 0,
+      longitude: (d['lng'] as num?)?.toDouble() ?? 0,
+      updatedAt: (d['updatedAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+    );
+  }
+}

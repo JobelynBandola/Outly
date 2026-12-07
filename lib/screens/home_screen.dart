@@ -1,18 +1,25 @@
+import 'dart:async';
+
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../core/format.dart';
+import '../models/cloud_models.dart';
 import '../models/gala.dart';
 import '../models/participant.dart';
 import '../models/weather_info.dart';
 import '../services/api_service.dart';
+import '../services/cloud.dart';
 import '../services/local_store.dart';
 import '../services/reminders.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
+import '../widgets/shared_section.dart';
 import '../widgets/theme_menu.dart';
 import 'gala_detail_page.dart';
 import 'gala_editor.dart';
 import 'participants_page.dart';
+import 'profile_page.dart';
 
 enum _Filter { all, upcoming, past }
 
@@ -31,16 +38,95 @@ class _HomeScreenState extends State<HomeScreen> {
   bool loading = true;
   _Filter filter = _Filter.all;
 
+  // Galas this user belongs to in the cloud (owned or shared with them).
+  List<SharedGala> groups = [];
+  StreamSubscription<User?>? authSub;
+  StreamSubscription<List<SharedGala>>? groupsSub;
+  final appliedRev = <String, int>{};
+
   @override
   void initState() {
     super.initState();
     load();
+    authSub = Cloud.instance.authChanges.listen((user) {
+      groupsSub?.cancel();
+      groupsSub = null;
+      if (user == null) {
+        if (mounted) setState(() => groups = []);
+        return;
+      }
+      groupsSub = Cloud.instance.myGroups().listen(
+        (list) {
+          groups = list;
+          applyRemoteEdits();
+        },
+        onError: (Object e) => debugPrint('[Outly] groups stream: $e'),
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    authSub?.cancel();
+    groupsSub?.cancel();
+    super.dispose();
   }
 
   Future<void> load() async {
     galas = await store.galas();
     people = await store.participants();
     if (mounted) setState(() => loading = false);
+    applyRemoteEdits();
+  }
+
+  /// When an editor changes a gala you own, copy their changes into your
+  /// local copy. Your own plan image and guest list are kept.
+  Future<void> applyRemoteEdits() async {
+    final me = Cloud.instance.uid;
+    if (loading || me == null) {
+      if (mounted) setState(() {});
+      return;
+    }
+    var changed = false;
+    for (final group in groups) {
+      if (group.ownerId != me || group.updatedBy == me) continue;
+      if (appliedRev[group.id] == group.updatedAtMs) continue;
+      final index = galas.indexWhere((item) => item.id == group.id);
+      if (index == -1) continue;
+      appliedRev[group.id] = group.updatedAtMs;
+      final local = galas[index];
+      final merged = Gala.fromJson({
+        ...group.data,
+        'thumbnail': local.thumbnail,
+        'participantIds': local.participantIds,
+      });
+      galas = [...galas]..[index] = merged;
+      await Reminders.schedule(merged);
+      changed = true;
+    }
+    if (changed) await store.saveGalas(galas);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> openShared(SharedGala shared) async {
+    final me = Cloud.instance.uid;
+    final canEdit = shared.canEdit(me);
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => GalaDetailPage(
+          gala: shared.toGala(),
+          people: <Participant>[],
+          api: api,
+          readOnly: !canEdit,
+          onSave: (updated) async {
+            if (!canEdit) return false;
+            await Cloud.instance.syncGala(updated);
+            return true;
+          },
+        ),
+      ),
+    );
   }
 
   /// Returns false if the gala couldn't be saved (e.g. date clash).
@@ -61,6 +147,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     await store.saveGalas(galas);
     await Reminders.schedule(gala);
+    unawaited(Cloud.instance.syncGala(gala));
     if (mounted) setState(() {});
     return true;
   }
@@ -98,7 +185,10 @@ class _HomeScreenState extends State<HomeScreen> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Delete gala?'),
-        content: Text('"${gala.name}" and its expenses will be removed.'),
+        content: Text(
+          '"${gala.name}" and its expenses will be removed. If it has a '
+          'group, the group chat and shared locations are deleted too.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -115,6 +205,7 @@ class _HomeScreenState extends State<HomeScreen> {
     galas.removeWhere((item) => item.id == gala.id);
     await store.saveGalas(galas);
     await Reminders.cancel(gala.id);
+    unawaited(Cloud.instance.stopGroupQuietly(gala.id));
     if (mounted) setState(() {});
   }
 
@@ -161,6 +252,7 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           dashboard(),
           ParticipantsPage(people: people, store: store, onChanged: load),
+          const ProfilePage(),
         ],
       ),
       floatingActionButton: tab == 0
@@ -193,6 +285,11 @@ class _HomeScreenState extends State<HomeScreen> {
             selectedIcon: Icon(Icons.people),
             label: 'Participants',
           ),
+          NavigationDestination(
+            icon: Icon(Icons.account_circle_outlined),
+            selectedIcon: Icon(Icons.account_circle),
+            label: 'Profile',
+          ),
         ],
       ),
     );
@@ -224,6 +321,11 @@ class _HomeScreenState extends State<HomeScreen> {
               const SizedBox(width: 10),
               stat(Icons.people_alt_outlined, '$totalGuests', 'Guests'),
             ],
+          ),
+          SharedSection(
+            groups: groups,
+            onOpen: openShared,
+            onOpenProfile: () => setState(() => tab = 2),
           ),
           const SizedBox(height: 26),
           const Text(

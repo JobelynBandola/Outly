@@ -28,6 +28,7 @@ import '../widgets/expense_dialog.dart';
 import '../widgets/nearby_section.dart';
 import '../widgets/plan_card.dart';
 import 'gala_editor.dart';
+import 'group_page.dart';
 
 class GalaDetailPage extends StatefulWidget {
   const GalaDetailPage({
@@ -36,11 +37,15 @@ class GalaDetailPage extends StatefulWidget {
     required this.people,
     required this.api,
     required this.onSave,
+    this.readOnly = false,
   });
   final Gala gala;
   final List<Participant> people;
   final ApiService api;
   final Future<bool> Function(Gala) onSave;
+
+  /// True for galas shared with you where you may not change the plan.
+  final bool readOnly;
   @override
   State<GalaDetailPage> createState() => _GalaDetailPageState();
 }
@@ -106,6 +111,17 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
       refreshWeather();
     }
   }
+
+  void openGroup() => Navigator.push<void>(
+    context,
+    MaterialPageRoute(
+      builder: (_) => GroupPage(
+        galaId: gala.id,
+        title: gala.name,
+        localGala: widget.readOnly ? null : gala,
+      ),
+    ),
+  );
 
   List<String> guestNames() => [
         for (final person in widget.people)
@@ -230,11 +246,12 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
             onPressed: shareWithFriends,
             icon: const Icon(Icons.group_outlined),
           ),
-          IconButton(
-            tooltip: 'Edit gala',
-            onPressed: edit,
-            icon: const Icon(Icons.edit_outlined),
-          ),
+          if (!widget.readOnly)
+            IconButton(
+              tooltip: 'Edit gala',
+              onPressed: edit,
+              icon: const Icon(Icons.edit_outlined),
+            ),
         ],
       ),
       // A plain scroll view keeps the plan image built so it can be shared.
@@ -612,6 +629,12 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
                   ),
                 ),
               ],
+            ),
+            const SizedBox(height: 10),
+            FilledButton.tonalIcon(
+              onPressed: openGroup,
+              icon: const Icon(Icons.forum_outlined),
+              label: const Text('Group chat & location'),
             ),
             if (gala.tags.isNotEmpty)
               Padding(
