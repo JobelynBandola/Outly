@@ -43,6 +43,8 @@ android/local.properties
 
 ### Environment files ###
 .env
+.env.*
+!.env.example
 
 ### IntelliJ / Android Studio ###
 .idea/
@@ -50,12 +52,13 @@ android/local.properties
 *.ipr
 *.iws
 
-### Android signing and secrets ###
+### Local credentials and service configuration ###
 android/key.properties
 *.jks
 *.keystore
-android/app/google-services.json
+*.pem
+*.p12
+*service-account*.json
 
 ### Flutter extras ###
-.flutter-plugins-dependencies
 .pub-cache/
