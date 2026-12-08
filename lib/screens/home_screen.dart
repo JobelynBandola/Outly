@@ -1,20 +1,31 @@
+import 'dart:async';
+
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../core/format.dart';
+import '../models/cloud_models.dart';
 import '../models/gala.dart';
 import '../models/participant.dart';
 import '../models/weather_info.dart';
 import '../services/api_service.dart';
+import '../services/cloud.dart';
 import '../services/local_store.dart';
 import '../services/reminders.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
+import '../widgets/friend_requests.dart';
+import '../widgets/shared_section.dart';
 import '../widgets/theme_menu.dart';
 import 'gala_detail_page.dart';
 import 'gala_editor.dart';
+import 'group_page.dart';
 import 'participants_page.dart';
+import 'profile_page.dart';
 
 enum _Filter { all, upcoming, past }
+
+enum _Section { mine, shared }
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -30,17 +41,109 @@ class _HomeScreenState extends State<HomeScreen> {
   int tab = 0;
   bool loading = true;
   _Filter filter = _Filter.all;
+  _Section section = _Section.mine;
+
+  // Galas this user belongs to in the cloud (owned or shared with them).
+  List<SharedGala> groups = [];
+  StreamSubscription<User?>? authSub;
+  StreamSubscription<List<SharedGala>>? groupsSub;
+  final appliedRev = <String, int>{};
 
   @override
   void initState() {
     super.initState();
     load();
+    authSub = Cloud.instance.authChanges.listen((user) {
+      groupsSub?.cancel();
+      groupsSub = null;
+      if (user == null) {
+        if (mounted) setState(() => groups = []);
+        return;
+      }
+      // Make sure this account has a friend code (older accounts do not).
+      unawaited(Cloud.instance.ensureFriendCode().catchError((Object e) {
+        debugPrint('[Outly] friend code: $e');
+        return '';
+      }));
+      groupsSub = Cloud.instance.myGroups().listen(
+        (list) {
+          groups = list;
+          applyRemoteEdits();
+        },
+        onError: (Object e) => debugPrint('[Outly] groups stream: $e'),
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    authSub?.cancel();
+    groupsSub?.cancel();
+    super.dispose();
   }
 
   Future<void> load() async {
     galas = await store.galas();
     people = await store.participants();
     if (mounted) setState(() => loading = false);
+    applyRemoteEdits();
+  }
+
+  /// When an editor changes a gala you own, copy their changes into your
+  /// local copy. Your own plan image and guest list are kept.
+  Future<void> applyRemoteEdits() async {
+    final me = Cloud.instance.uid;
+    if (loading || me == null) {
+      if (mounted) setState(() {});
+      return;
+    }
+    var changed = false;
+    for (final group in groups) {
+      if (group.ownerId != me || group.updatedBy == me) continue;
+      if (appliedRev[group.id] == group.updatedAtMs) continue;
+      final index = galas.indexWhere((item) => item.id == group.id);
+      if (index == -1) continue;
+      appliedRev[group.id] = group.updatedAtMs;
+      final local = galas[index];
+      final merged = Gala.fromJson({
+        ...group.data,
+        'thumbnail': local.thumbnail,
+        'participantIds': local.participantIds,
+      });
+      galas = [...galas]..[index] = merged;
+      await Reminders.schedule(merged);
+      changed = true;
+    }
+    if (changed) await store.saveGalas(galas);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> openShared(SharedGala shared) async {
+    final me = Cloud.instance.uid;
+    final canEdit = shared.canEdit(me);
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => GalaDetailPage(
+          gala: shared.toGala(),
+          people: <Participant>[],
+          api: api,
+          readOnly: !canEdit,
+          onSave: (updated) async {
+            if (!canEdit) return false;
+            await Cloud.instance.syncGala(updated);
+            return true;
+          },
+        ),
+      ),
+    );
+  }
+
+  /// Pushes the plan to its group, then makes sure the friends on the guest
+  /// list are in the group chat too.
+  Future<void> syncToCloud(Gala gala) async {
+    await Cloud.instance.syncGala(gala);
+    await Cloud.instance.syncGroupPeople(gala, await store.participants());
   }
 
   /// Returns false if the gala couldn't be saved (e.g. date clash).
@@ -61,6 +164,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     await store.saveGalas(galas);
     await Reminders.schedule(gala);
+    unawaited(syncToCloud(gala));
     if (mounted) setState(() {});
     return true;
   }
@@ -93,12 +197,28 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) setState(() {});
   }
 
+  /// Jumps straight to a gala's group chat (0) or live tracker (1).
+  Future<void> openGroup(Gala gala, int tab) => Navigator.push<void>(
+    context,
+    MaterialPageRoute(
+      builder: (_) => GroupPage(
+        galaId: gala.id,
+        title: gala.name,
+        localGala: gala,
+        initialTab: tab,
+      ),
+    ),
+  );
+
   Future<void> deleteGala(Gala gala) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Delete gala?'),
-        content: Text('"${gala.name}" and its expenses will be removed.'),
+        content: Text(
+          '"${gala.name}" and its expenses will be removed. If it has a '
+          'group, the group chat and shared locations are deleted too.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -115,6 +235,7 @@ class _HomeScreenState extends State<HomeScreen> {
     galas.removeWhere((item) => item.id == gala.id);
     await store.saveGalas(galas);
     await Reminders.cancel(gala.id);
+    unawaited(Cloud.instance.stopGroupQuietly(gala.id));
     if (mounted) setState(() {});
   }
 
@@ -161,6 +282,7 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           dashboard(),
           ParticipantsPage(people: people, store: store, onChanged: load),
+          const ProfilePage(),
         ],
       ),
       floatingActionButton: tab == 0
@@ -182,16 +304,21 @@ class _HomeScreenState extends State<HomeScreen> {
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,
         onDestinationSelected: (index) => setState(() => tab = index),
-        destinations: const [
-          NavigationDestination(
+        destinations: [
+          const NavigationDestination(
             icon: Icon(Icons.event_outlined),
             selectedIcon: Icon(Icons.event),
             label: 'Galas',
           ),
-          NavigationDestination(
-            icon: Icon(Icons.people_outline),
-            selectedIcon: Icon(Icons.people),
-            label: 'Participants',
+          const NavigationDestination(
+            icon: FriendRequestBadge(child: Icon(Icons.people_outline)),
+            selectedIcon: FriendRequestBadge(child: Icon(Icons.people)),
+            label: 'People',
+          ),
+          const NavigationDestination(
+            icon: Icon(Icons.account_circle_outlined),
+            selectedIcon: Icon(Icons.account_circle),
+            label: 'Profile',
           ),
         ],
       ),
@@ -201,11 +328,25 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget dashboard() {
     final items = [...galas]..sort((a, b) => a.date.compareTo(b.date));
     final upcoming = items.where(_isUpcoming).toList();
+    final me = Cloud.instance.uid;
+    final sharedGroups = [
+      for (final g in groups)
+        if (me != null && g.ownerId != me) g,
+    ]..sort((a, b) => a.toGala().date.compareTo(b.toGala().date));
+    bool matches(Gala g) => switch (filter) {
+      _Filter.all => true,
+      _Filter.upcoming => _isUpcoming(g),
+      _Filter.past => !_isUpcoming(g),
+    };
     final shown = switch (filter) {
       _Filter.all => items,
       _Filter.upcoming => upcoming,
       _Filter.past => items.where((g) => !_isUpcoming(g)).toList().reversed.toList(),
     };
+    final sharedShown = [
+      for (final g in sharedGroups)
+        if (matches(g.toGala())) g,
+    ];
     final totalGuests = galas.fold<int>(
       0,
       (total, gala) => total + gala.participantIds.length,
@@ -225,16 +366,10 @@ class _HomeScreenState extends State<HomeScreen> {
               stat(Icons.people_alt_outlined, '$totalGuests', 'Guests'),
             ],
           ),
-          const SizedBox(height: 26),
-          const Text(
-            'Your galas',
-            style: TextStyle(
-              fontSize: 22,
-              fontWeight: FontWeight.w900,
-              letterSpacing: -0.4,
-            ),
-          ),
-          const SizedBox(height: 12),
+          const SharedSection(),
+          const SizedBox(height: 20),
+          sectionTabs(sharedGroups.length),
+          const SizedBox(height: 14),
           SegmentedButton<_Filter>(
             showSelectedIcon: false,
             style: SegmentedButton.styleFrom(
@@ -253,14 +388,109 @@ class _HomeScreenState extends State<HomeScreen> {
                 setState(() => filter = value.first),
           ),
           const SizedBox(height: 14),
-          if (shown.isEmpty)
-            emptyState(galas.isEmpty)
-          else
-            for (final gala in shown) galaCard(gala),
+          if (section == _Section.mine) ...[
+            if (shown.isEmpty)
+              emptyState(galas.isEmpty)
+            else
+              for (final gala in shown) galaCard(gala),
+          ] else ...[
+            if (sharedShown.isEmpty)
+              sharedEmptyState(me == null, sharedGroups.isEmpty)
+            else
+              for (final g in sharedShown) galaCard(g.toGala(), shared: g),
+          ],
         ],
       ),
     );
   }
+
+  /// "Your galas" / "Shared with you" switcher, drawn as two tabs.
+  Widget sectionTabs(int sharedCount) {
+    Widget tabButton(_Section value, String label, {int count = 0}) {
+      final selected = section == value;
+      return Expanded(
+        child: InkWell(
+          onTap: () => setState(() => section = value),
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            decoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(
+                  color: selected ? context.brandColor : Colors.transparent,
+                  width: 3,
+                ),
+              ),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Flexible(
+                  child: Text(
+                    label,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: -0.2,
+                      color: selected ? context.brandColor : context.muted,
+                    ),
+                  ),
+                ),
+                if (count > 0) ...[
+                  const SizedBox(width: 6),
+                  pill('$count', color: selected ? context.brandColor : context.muted),
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: context.border)),
+      ),
+      child: Row(
+        children: [
+          tabButton(_Section.mine, 'Your galas'),
+          tabButton(_Section.shared, 'Shared with you', count: sharedCount),
+        ],
+      ),
+    );
+  }
+
+  Widget sharedEmptyState(bool signedOut, bool noneAtAll) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(28),
+      child: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(color: context.soft, shape: BoxShape.circle),
+            child: Icon(Icons.groups_2_outlined, size: 36, color: context.brandColor),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            signedOut
+                ? 'Sign in to see shared galas'
+                : (noneAtAll ? 'Nothing shared with you yet' : 'Nothing here yet'),
+            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            signedOut
+                ? 'Open the Profile tab to sign in. Galas friends invite you to show up here.'
+                : (noneAtAll
+                      ? 'When a friend invites you to their gala and you accept, it shows up here.'
+                      : 'Try another filter.'),
+            textAlign: TextAlign.center,
+            style: TextStyle(color: context.muted, height: 1.4),
+          ),
+        ],
+      ),
+    ),
+  );
 
   Widget hero(Gala? next) {
     final place = next == null || next.places.isEmpty
@@ -427,13 +657,16 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget galaCard(Gala gala) {
+  /// One gala card. Pass [shared] for a gala someone else shared with you: it
+  /// looks the same, opens the shared view and has no edit/delete menu.
+  Widget galaCard(Gala gala, {SharedGala? shared}) {
     final places = gala.places;
+    final me = Cloud.instance.uid;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Card(
         child: InkWell(
-          onTap: () => openDetail(gala),
+          onTap: () => shared == null ? openDetail(gala) : openShared(shared),
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Row(
@@ -449,6 +682,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         children: [
                           statusPill(gala.status),
                           const Spacer(),
+                          if (shared == null)
                           SizedBox(
                             width: 32,
                             height: 28,
@@ -509,12 +743,44 @@ class _HomeScreenState extends State<HomeScreen> {
                         spacing: 6,
                         runSpacing: 6,
                         children: [
-                          pill(
-                            '${gala.participantIds.length} guest${gala.participantIds.length == 1 ? '' : 's'}',
-                            color: context.muted,
-                            icon: Icons.people_outline,
-                          ),
+                          if (shared == null)
+                            pill(
+                              '${gala.participantIds.length} guest${gala.participantIds.length == 1 ? '' : 's'}',
+                              color: context.muted,
+                              icon: Icons.people_outline,
+                            )
+                          else ...[
+                            pill(
+                              '${shared.members.length} member${shared.members.length == 1 ? '' : 's'}',
+                              color: context.muted,
+                              icon: Icons.people_outline,
+                            ),
+                            if ((roleLabels[shared.roleOf(me)] ?? '').isNotEmpty)
+                              pill(roleLabels[shared.roleOf(me)]!),
+                            if ((rsvpLabels[shared.rsvpOf(me)] ?? '').isNotEmpty)
+                              pill(rsvpLabels[shared.rsvpOf(me)]!),
+                          ],
                           if (gala.tags.isNotEmpty) pill(gala.tags.first),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: FilledButton.tonalIcon(
+                              onPressed: () => openGroup(gala, 0),
+                              icon: const Icon(Icons.forum_rounded, size: 18),
+                              label: const Text('Chat'),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: FilledButton.tonalIcon(
+                              onPressed: () => openGroup(gala, 1),
+                              icon: const Icon(Icons.my_location_rounded, size: 18),
+                              label: const Text('Tracker'),
+                            ),
+                          ),
                         ],
                       ),
                     ],

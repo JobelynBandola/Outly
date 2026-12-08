@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "752983805555",
+    "project_id": "outly-b6542",
+    "storage_bucket": "outly-b6542.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:752983805555:android:33be1d1033a68c255ce406",
+        "android_client_info": {
+          "package_name": "com.outly"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "752983805555-ti31ripnkd81ivuijq4lnlf35t967el3.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCK08cFlnFpgPwTcQ_JHGpKq4BPfzom-kI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "752983805555-3rft9u451mv0ke5vpj65o0svm8gg7g5d.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

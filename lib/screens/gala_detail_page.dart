@@ -24,10 +24,13 @@ import '../services/api_service.dart';
 import '../services/local_store.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
+import '../services/people.dart';
 import '../widgets/expense_dialog.dart';
+import '../widgets/group_actions.dart';
 import '../widgets/nearby_section.dart';
 import '../widgets/plan_card.dart';
 import 'gala_editor.dart';
+import 'group_page.dart';
 
 class GalaDetailPage extends StatefulWidget {
   const GalaDetailPage({
@@ -36,11 +39,15 @@ class GalaDetailPage extends StatefulWidget {
     required this.people,
     required this.api,
     required this.onSave,
+    this.readOnly = false,
   });
   final Gala gala;
   final List<Participant> people;
   final ApiService api;
   final Future<bool> Function(Gala) onSave;
+
+  /// True for galas shared with you where you may not change the plan.
+  final bool readOnly;
   @override
   State<GalaDetailPage> createState() => _GalaDetailPageState();
 }
@@ -106,6 +113,19 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
       refreshWeather();
     }
   }
+
+  /// [tab] 0 opens the group chat, 1 the live tracker, 2 the people list.
+  void openGroup([int tab = 0]) => Navigator.push<void>(
+    context,
+    MaterialPageRoute(
+      builder: (_) => GroupPage(
+        galaId: gala.id,
+        title: gala.name,
+        localGala: widget.readOnly ? null : gala,
+        initialTab: tab,
+      ),
+    ),
+  );
 
   List<String> guestNames() => [
         for (final person in widget.people)
@@ -220,21 +240,12 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
       appBar: AppBar(
         title: Text(gala.name, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
-          IconButton(
-            tooltip: 'Add to calendar',
-            onPressed: addToCalendar,
-            icon: const Icon(Icons.event_available_outlined),
-          ),
-          IconButton(
-            tooltip: 'Share with friends',
-            onPressed: shareWithFriends,
-            icon: const Icon(Icons.group_outlined),
-          ),
-          IconButton(
-            tooltip: 'Edit gala',
-            onPressed: edit,
-            icon: const Icon(Icons.edit_outlined),
-          ),
+          if (!widget.readOnly)
+            IconButton(
+              tooltip: 'Edit gala',
+              onPressed: edit,
+              icon: const Icon(Icons.edit_outlined),
+            ),
         ],
       ),
       // A plain scroll view keeps the plan image built so it can be shared.
@@ -244,6 +255,7 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             headerCard(),
+            GroupQuickActions(galaId: gala.id, onOpen: openGroup),
             section('Locations', locationWidgets(), icon: Icons.place_outlined),
             section('Nearby local spots', [
               NearbySection(
@@ -791,11 +803,43 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
     ];
   }
 
+  /// Takes someone off this gala's guest list. They stay in "Your people".
+  Future<void> removeParticipant(Participant person) async {
+    final paid = expensesPaidBy([gala], person.id);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Remove ${person.name.isEmpty ? 'this person' : person.name}?'),
+        content: Text(
+          paid > 0
+              ? 'They will come off this gala and its expenses. $paid expense'
+                    '${paid == 1 ? '' : 's'} they paid will show as paid by you.'
+              : 'They will come off this gala and any expenses split with them.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final updated = withoutParticipant(gala, person.id);
+    if (await widget.onSave(updated) && mounted) {
+      setState(() => gala = updated);
+    }
+  }
+
   List<Widget> participantWidgets(List<Participant> invited) {
     if (invited.isEmpty) {
       return const [
         MessageCard(
-          'No participants yet. Tap the pencil to add or select participants.',
+          'No participants yet. Tap the pencil to add friends or type a name.',
         ),
       ];
     }
@@ -815,7 +859,18 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
                 ),
               ),
               title: Text(person.name.isEmpty ? 'Unnamed' : person.name),
-              subtitle: person.email.isEmpty ? null : Text(person.email),
+              subtitle: Text(
+                person.hasApp
+                    ? 'Friend on Outly'
+                    : (person.email.isEmpty ? 'No app' : person.email),
+              ),
+              trailing: widget.readOnly
+                  ? null
+                  : IconButton(
+                      tooltip: 'Remove from this gala',
+                      icon: const Icon(Icons.person_remove_outlined),
+                      onPressed: () => removeParticipant(person),
+                    ),
             );
           }).toList(),
         ),
