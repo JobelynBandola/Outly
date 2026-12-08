@@ -6,6 +6,7 @@ import '../services/cloud.dart';
 import '../theme/app_theme.dart';
 import '../widgets/auth_form.dart';
 import '../widgets/common.dart';
+import 'participants_page.dart' show FriendCodeCard;
 
 /// Profile tab: sign in, edit your profile, answer invitations.
 class ProfilePage extends StatelessWidget {
@@ -134,8 +135,12 @@ class _SignedIn extends StatelessWidget {
           },
         ),
         const SizedBox(height: 12),
+        const FriendCodeCard(),
+        const SizedBox(height: 12),
         if (!user.emailVerified) const _VerifyCard(),
-        if (user.emailVerified) const _Invitations(),
+        // Invitations sent to a friend account arrive without email
+        // verification; ones sent by email still need a verified email.
+        const _Invitations(),
         const SizedBox(height: 12),
         OutlinedButton.icon(
           onPressed: cloud.signOut,
@@ -222,16 +227,26 @@ class _VerifyCardState extends State<_VerifyCard> {
 class _Invitations extends StatelessWidget {
   const _Invitations();
 
-  Future<void> answer(BuildContext context, GroupInvite invite, bool accept) async {
+  /// [rsvp] is going, deciding or pass.
+  Future<void> answer(BuildContext context, GroupInvite invite, String rsvp) async {
     final messenger = ScaffoldMessenger.of(context);
     try {
-      if (accept) {
-        await Cloud.instance.acceptInvite(invite);
+      if (rsvp == 'pass') {
+        await Cloud.instance.declineInvite(invite);
         messenger.showSnackBar(
-          SnackBar(content: Text('You joined "${invite.galaName}". Find it on the Galas tab.')),
+          SnackBar(content: Text('You passed on "${invite.galaName}".')),
         );
       } else {
-        await Cloud.instance.cancelInvite(invite);
+        await Cloud.instance.acceptInvite(invite, rsvp: rsvp);
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              rsvp == 'going'
+                  ? 'You are going to "${invite.galaName}". Find it on the Galas tab.'
+                  : 'Marked as deciding for "${invite.galaName}". You can change it any time.',
+            ),
+          ),
+        );
       }
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(Cloud.friendlyAuthError(e))));
@@ -269,16 +284,21 @@ class _Invitations extends StatelessWidget {
                       style: TextStyle(color: context.muted, fontSize: 13),
                     ),
                     const SizedBox(height: 10),
-                    Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
                       children: [
                         FilledButton(
-                          onPressed: () => answer(context, invite, true),
-                          child: const Text('Accept'),
+                          onPressed: () => answer(context, invite, 'going'),
+                          child: const Text("I'm going"),
                         ),
-                        const SizedBox(width: 8),
+                        FilledButton.tonal(
+                          onPressed: () => answer(context, invite, 'deciding'),
+                          child: const Text('Deciding'),
+                        ),
                         TextButton(
-                          onPressed: () => answer(context, invite, false),
-                          child: const Text('Decline'),
+                          onPressed: () => answer(context, invite, 'pass'),
+                          child: const Text('Pass'),
                         ),
                       ],
                     ),

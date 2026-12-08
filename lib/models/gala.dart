@@ -103,6 +103,7 @@ class Gala {
     int? weatherCode,
     List<Expense>? expenses,
     List<GalaLocation>? locations,
+    List<String>? participantIds,
   }) => Gala(
     id: id,
     name: name,
@@ -118,7 +119,7 @@ class Gala {
     weather: weather ?? this.weather,
     weatherCode: weatherCode ?? this.weatherCode,
     thumbnail: thumbnail,
-    participantIds: participantIds,
+    participantIds: participantIds ?? this.participantIds,
     expenses: expenses ?? this.expenses,
   );
 

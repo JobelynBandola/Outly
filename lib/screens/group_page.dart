@@ -17,10 +17,19 @@ import 'group_map_tab.dart';
 /// start the group; everyone else reaches this page from a gala that is
 /// already shared.
 class GroupPage extends StatefulWidget {
-  const GroupPage({super.key, required this.galaId, required this.title, this.localGala});
+  const GroupPage({
+    super.key,
+    required this.galaId,
+    required this.title,
+    this.localGala,
+    this.initialTab = 0,
+  });
   final String galaId;
   final String title;
   final Gala? localGala;
+
+  /// 0 chat, 1 tracker, 2 people.
+  final int initialTab;
   @override
   State<GroupPage> createState() => _GroupPageState();
 }
@@ -83,18 +92,19 @@ class _GroupPageState extends State<GroupPage> {
             }
             return DefaultTabController(
               length: 3,
+              initialIndex: widget.initialTab.clamp(0, 2),
               child: shell(
                 TabBarView(
                   children: [
                     GroupChatTab(group: group),
                     GroupMapTab(group: group, sharer: sharer),
-                    _PeopleTab(group: group),
+                    _PeopleTab(group: group, sharer: sharer),
                   ],
                 ),
                 bottom: const TabBar(
                   tabs: [
-                    Tab(icon: Icon(Icons.chat_bubble_outline), text: 'Chat'),
-                    Tab(icon: Icon(Icons.location_on_outlined), text: 'Location'),
+                    Tab(icon: Icon(Icons.forum_rounded), text: 'Chat'),
+                    Tab(icon: Icon(Icons.my_location_rounded), text: 'Tracker'),
                     Tab(icon: Icon(Icons.group_outlined), text: 'People'),
                   ],
                 ),
@@ -172,19 +182,33 @@ class _StartCardState extends State<_StartCard> {
 }
 
 class _PeopleTab extends StatelessWidget {
-  const _PeopleTab({required this.group});
+  const _PeopleTab({required this.group, required this.sharer});
   final SharedGala group;
+  final LocationSharer sharer;
 
   void say(BuildContext context, String text) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
   Future<void> invite(BuildContext context) async {
-    final result = await showDialog<({String email, String role})>(
+    final result = await showModalBottomSheet<_InviteChoice>(
       context: context,
-      builder: (_) => const _InviteDialog(),
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => _InviteSheet(group: group),
     );
-    if (result == null) return;
+    if (result == null || !context.mounted) return;
     try {
+      if (result.friend != null) {
+        await Cloud.instance.inviteFriend(
+          gala: group,
+          friend: result.friend!,
+          role: result.role,
+        );
+        if (context.mounted) {
+          say(context, 'Invited ${result.friend!.name}. They will see it in Outly.');
+        }
+        return;
+      }
       await Cloud.instance.invite(gala: group, email: result.email, role: result.role);
       if (!context.mounted) return;
       say(context, 'Invitation saved for ${result.email}.');
@@ -204,6 +228,16 @@ class _PeopleTab extends StatelessWidget {
   Future<void> changeRole(BuildContext context, GroupMember member, String role) async {
     try {
       await Cloud.instance.setRole(group.id, member, role);
+    } catch (e) {
+      if (context.mounted) say(context, Cloud.friendlyAuthError(e));
+    }
+  }
+
+  Future<void> answer(BuildContext context, String rsvp) async {
+    try {
+      await Cloud.instance.setRsvp(group.id, rsvp);
+      // Someone who passed should not keep showing up on the tracker.
+      if (rsvp == 'pass') await sharer.stop();
     } catch (e) {
       if (context.mounted) say(context, Cloud.friendlyAuthError(e));
     }
@@ -282,18 +316,84 @@ class _PeopleTab extends StatelessWidget {
     }
   }
 
+  Color rsvpColor(BuildContext context, String rsvp) => switch (rsvp) {
+    'going' => const Color(0xFF2E7D32),
+    'deciding' => const Color(0xFFD98A00),
+    _ => const Color(0xFFE05545),
+  };
+
+  IconData rsvpIcon(String rsvp) => switch (rsvp) {
+    'going' => Icons.check_circle,
+    'deciding' => Icons.help,
+    _ => Icons.cancel,
+  };
+
   @override
   Widget build(BuildContext context) {
     final me = Cloud.instance.uid;
     final isOwner = group.ownerId == me;
+    final mine = group.rsvpOf(me);
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
       children: [
+        // Your own answer.
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Are you going?',
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<String>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment(value: 'going', label: Text('Going')),
+                      ButtonSegment(value: 'deciding', label: Text('Deciding')),
+                      ButtonSegment(value: 'pass', label: Text('Pass')),
+                    ],
+                    selected: {mine},
+                    onSelectionChanged: (value) => answer(context, value.first),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        // Who is coming.
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Wrap(
+            spacing: 14,
+            runSpacing: 4,
+            children: [
+              for (final r in rsvpValues)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(rsvpIcon(r), size: 16, color: rsvpColor(context, r)),
+                    const SizedBox(width: 4),
+                    Text(
+                      '${group.countRsvp(r)} ${rsvpLabels[r]!.toLowerCase()}',
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
         if (isOwner)
           FilledButton.icon(
             onPressed: () => invite(context),
             icon: const Icon(Icons.person_add_alt_1),
-            label: const Text('Invite someone'),
+            label: const Text('Invite a friend'),
           ),
         const SizedBox(height: 12),
         Card(
@@ -306,28 +406,42 @@ class _PeopleTab extends StatelessWidget {
                     m.uid == me ? '${m.name} (you)' : m.name,
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
-                  subtitle: Text(roleLabels[m.role] ?? m.role),
+                  subtitle: Row(
+                    children: [
+                      Icon(rsvpIcon(m.rsvp), size: 14, color: rsvpColor(context, m.rsvp)),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          '${rsvpLabels[m.rsvp]} · ${roleLabels[m.role] ?? m.role}',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
                   trailing: isOwner && !m.isOwner
-                      ? PopupMenuButton<String>(
-                          tooltip: 'Manage access',
-                          onSelected: (value) {
-                            if (value == 'remove') {
-                              remove(context, m);
-                            } else {
-                              changeRole(context, m, value);
-                            }
-                          },
-                          itemBuilder: (_) => [
-                            for (final role in inviteRoles)
-                              CheckedPopupMenuItem<String>(
-                                value: role,
-                                checked: m.role == role,
-                                child: Text(roleLabels[role]!),
+                      ? Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            PopupMenuButton<String>(
+                              tooltip: 'Change access',
+                              icon: const Icon(Icons.tune),
+                              onSelected: (value) => changeRole(context, m, value),
+                              itemBuilder: (_) => [
+                                for (final role in inviteRoles)
+                                  CheckedPopupMenuItem<String>(
+                                    value: role,
+                                    checked: m.role == role,
+                                    child: Text(roleLabels[role]!),
+                                  ),
+                              ],
+                            ),
+                            IconButton(
+                              tooltip: 'Remove from group',
+                              icon: const Icon(
+                                Icons.person_remove_outlined,
+                                color: Color(0xFFE05545),
                               ),
-                            const PopupMenuDivider(),
-                            const PopupMenuItem<String>(
-                              value: 'remove',
-                              child: Text('Remove from group'),
+                              onPressed: () => remove(context, m),
                             ),
                           ],
                         )
@@ -347,7 +461,7 @@ class _PeopleTab extends StatelessWidget {
                 children: [
                   const SizedBox(height: 20),
                   const Text(
-                    'Pending invitations',
+                    'Invitations',
                     style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
                   ),
                   const SizedBox(height: 8),
@@ -356,11 +470,18 @@ class _PeopleTab extends StatelessWidget {
                       children: [
                         for (final inv in invites)
                           ListTile(
-                            leading: const Icon(Icons.mail_outline),
-                            title: Text(inv.email),
-                            subtitle: Text(roleLabels[inv.role] ?? inv.role),
+                            leading: Icon(
+                              inv.declined ? Icons.cancel : Icons.mail_outline,
+                              color: inv.declined ? const Color(0xFFE05545) : null,
+                            ),
+                            title: Text(inv.label),
+                            subtitle: Text(
+                              inv.declined
+                                  ? 'Passed'
+                                  : 'Waiting · ${roleLabels[inv.role] ?? inv.role}',
+                            ),
                             trailing: IconButton(
-                              tooltip: 'Cancel invitation',
+                              tooltip: inv.declined ? 'Clear' : 'Cancel invitation',
                               icon: const Icon(Icons.close),
                               onPressed: () => Cloud.instance.cancelInvite(inv),
                             ),
@@ -388,6 +509,115 @@ class _PeopleTab extends StatelessWidget {
       ],
     );
   }
+}
+
+/// What the owner picked in the invite sheet: a friend, or an email address.
+class _InviteChoice {
+  const _InviteChoice.withFriend(this.friend, this.role) : email = '';
+  const _InviteChoice.withEmail(this.email, this.role) : friend = null;
+  final Friend? friend;
+  final String email;
+  final String role;
+}
+
+class _InviteSheet extends StatefulWidget {
+  const _InviteSheet({required this.group});
+  final SharedGala group;
+  @override
+  State<_InviteSheet> createState() => _InviteSheetState();
+}
+
+class _InviteSheetState extends State<_InviteSheet> {
+  String role = 'member';
+  late final Stream<List<Friend>> friendStream = Cloud.instance.friends();
+
+  Future<void> byEmail() async {
+    final result = await showDialog<({String email, String role})>(
+      context: context,
+      builder: (_) => const _InviteDialog(),
+    );
+    if (result != null && mounted) {
+      Navigator.pop(context, _InviteChoice.withEmail(result.email, result.role));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+    child: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'Invite to this gala',
+            style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900),
+          ),
+          const SizedBox(height: 12),
+          const Text('What can they do?', style: TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<String>(
+              showSelectedIcon: false,
+              segments: [
+                for (final r in inviteRoles)
+                  ButtonSegment(value: r, label: Text(roleLabels[r]!)),
+              ],
+              selected: {role},
+              onSelectionChanged: (v) => setState(() => role = v.first),
+            ),
+          ),
+          const SizedBox(height: 4),
+          HintText(roleHints[role]!),
+          const SizedBox(height: 14),
+          const Text('Friends', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          StreamBuilder<List<Friend>>(
+            stream: friendStream,
+            builder: (context, snap) {
+              final available = [
+                for (final f in snap.data ?? const <Friend>[])
+                  if (widget.group.member(f.uid) == null) f,
+              ];
+              if (available.isEmpty) {
+                return const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 10),
+                  child: HintText(
+                    'No friends to invite. Add friends with a friend code on the '
+                    'People tab, or invite by email below.',
+                  ),
+                );
+              }
+              return Column(
+                children: [
+                  for (final f in available)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Avatar(name: f.name, colorValue: f.colorValue),
+                      title: Text(
+                        f.name,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      trailing: FilledButton.tonal(
+                        onPressed: () =>
+                            Navigator.pop(context, _InviteChoice.withFriend(f, role)),
+                        child: const Text('Invite'),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 6),
+          TextButton.icon(
+            onPressed: byEmail,
+            icon: const Icon(Icons.mail_outline),
+            label: const Text('Invite by email instead'),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class _InviteDialog extends StatefulWidget {

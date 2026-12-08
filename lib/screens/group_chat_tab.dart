@@ -58,6 +58,31 @@ class _GroupChatTabState extends State<GroupChatTab> {
     }
   }
 
+  /// One-tap messages for the moments that matter on an outing.
+  static const quickReplies = [
+    'On my way 🚶',
+    "I'm here 📍",
+    'Running late ⏰',
+    'Where is everyone?',
+    'Need a pick-up 🚗',
+  ];
+
+  Future<void> sendQuick(String text) async {
+    if (sending) return;
+    setState(() => sending = true);
+    try {
+      await Cloud.instance.sendMessage(widget.group.id, text);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(Cloud.friendlyAuthError(e))));
+      }
+    } finally {
+      if (mounted) setState(() => sending = false);
+    }
+  }
+
   Future<void> confirmDelete(ChatMessage message) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -137,6 +162,24 @@ class _GroupChatTabState extends State<GroupChatTab> {
             },
           ),
         ),
+        if (canPost)
+          SizedBox(
+            height: 40,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              children: [
+                for (final text in quickReplies)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ActionChip(
+                      label: Text(text),
+                      onPressed: sending ? null : () => sendQuick(text),
+                    ),
+                  ),
+              ],
+            ),
+          ),
         if (canPost)
           SafeArea(
             top: false,

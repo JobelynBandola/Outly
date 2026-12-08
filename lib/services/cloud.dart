@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -8,6 +9,14 @@ import 'package:flutter/foundation.dart';
 import '../firebase_options.dart';
 import '../models/cloud_models.dart';
 import '../models/gala.dart';
+
+/// A friend-code problem with a message that can be shown to the person.
+class FriendCodeException implements Exception {
+  const FriendCodeException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
 
 /// All Firebase access lives here: sign-in, profile, galas shared with a
 /// group, invites, chat and live location.
@@ -67,6 +76,11 @@ class Cloud {
       'color': avatarColors.first,
     });
     try {
+      await ensureFriendCode();
+    } catch (e) {
+      debugPrint('[Outly Cloud] friend code failed: $e');
+    }
+    try {
       await user.sendEmailVerification();
     } catch (e) {
       debugPrint('[Outly Cloud] verification email failed: $e');
@@ -93,6 +107,7 @@ class Cloud {
   }
 
   static String friendlyAuthError(Object e) {
+    if (e is FriendCodeException) return e.message;
     if (e is FirebaseAuthException) {
       return switch (e.code) {
         'invalid-email' => 'That email address is not valid.',
@@ -149,7 +164,8 @@ class Cloud {
       'bio': bio.trim(),
       'color': color,
     }, SetOptions(merge: true));
-    // Keep the name and colour shown in groups up to date. Best effort.
+    // Keep the name and colour other people see up to date. Best effort.
+    await _syncPublicProfile(name.trim(), color);
     try {
       final groups = await _db
           .collection('galas')
@@ -158,16 +174,171 @@ class Cloud {
       for (final group in groups.docs) {
         final role = (group.data()['members']?[me.uid]?['role']) as String?;
         if (role == null) continue;
+        // Field paths so the role and the RSVP are left untouched.
         await group.reference.update({
-          'members.${me.uid}': {
-            'name': name.trim(),
-            'color': color,
-            'role': role,
-          },
+          'members.${me.uid}.name': name.trim(),
+          'members.${me.uid}.color': color,
         });
       }
     } catch (e) {
       debugPrint('[Outly Cloud] member profile sync failed: $e');
+    }
+  }
+
+  // ------------------------------------------------------------- friends
+
+  String _randomCode() {
+    final rng = Random.secure();
+    return String.fromCharCodes([
+      for (var i = 0; i < friendCodeLength; i++)
+        friendCodeAlphabet.codeUnitAt(rng.nextInt(friendCodeAlphabet.length)),
+    ]);
+  }
+
+  /// Gives the signed-in user a friend code if they do not have one yet.
+  /// `friendCodes/{code}` holds only the uid, name and colour, so looking up a
+  /// code never exposes an email address.
+  Future<String> ensureFriendCode() async {
+    final me = user;
+    if (me == null) return '';
+    final userRef = _db.collection('users').doc(me.uid);
+    final existing = (await userRef.get()).data()?['friendCode'] as String?;
+    final who = await _identity();
+    if (existing != null && existing.isNotEmpty) {
+      // Repair the public entry if it is missing (older accounts).
+      try {
+        await _db.collection('friendCodes').doc(existing).set({
+          'uid': me.uid,
+          'name': who.name,
+          'color': who.color,
+        });
+      } catch (_) {}
+      return existing;
+    }
+    for (var attempt = 0; attempt < 8; attempt++) {
+      final code = _randomCode();
+      final ref = _db.collection('friendCodes').doc(code);
+      final claimed = await _db.runTransaction<bool>((tx) async {
+        final snap = await tx.get(ref);
+        if (snap.exists) return false;
+        tx.set(ref, {'uid': me.uid, 'name': who.name, 'color': who.color});
+        return true;
+      });
+      if (claimed) {
+        await userRef.set({'friendCode': code}, SetOptions(merge: true));
+        return code;
+      }
+    }
+    throw FirebaseException(
+      plugin: 'cloud_firestore',
+      code: 'code-unavailable',
+      message: 'Could not create a friend code. Try again.',
+    );
+  }
+
+  Future<void> _syncPublicProfile(String name, int color) async {
+    final me = user;
+    if (me == null) return;
+    try {
+      final code = (await _db.collection('users').doc(me.uid).get())
+          .data()?['friendCode'] as String?;
+      if (code != null && code.isNotEmpty) {
+        await _db.collection('friendCodes').doc(code).set({
+          'uid': me.uid,
+          'name': name,
+          'color': color,
+        });
+      }
+      final mine = await _db
+          .collection('users')
+          .doc(me.uid)
+          .collection('friends')
+          .get();
+      for (final friend in mine.docs) {
+        try {
+          await _db
+              .collection('users')
+              .doc(friend.id)
+              .collection('friends')
+              .doc(me.uid)
+              .update({'name': name, 'color': color});
+        } catch (_) {}
+      }
+    } catch (e) {
+      debugPrint('[Outly Cloud] public profile sync failed: $e');
+    }
+  }
+
+  CollectionReference<Map<String, dynamic>> _friends(String userId) =>
+      _db.collection('users').doc(userId).collection('friends');
+
+  Stream<List<Friend>> friends() {
+    final me = uid;
+    if (me == null) return Stream.value(const []);
+    return _friends(me).snapshots().map((snap) {
+      final list = snap.docs.map(Friend.fromDoc).toList()
+        ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      return list;
+    });
+  }
+
+  /// Adds the person who owns [rawCode] as a friend, on both sides.
+  /// Throws a [FriendCodeException] with a message that is safe to show.
+  Future<Friend> addFriendByCode(String rawCode) async {
+    final me = user;
+    if (me == null) throw const FriendCodeException('Sign in first.');
+    final code = normalizeFriendCode(rawCode);
+    if (code.length != friendCodeLength) {
+      throw const FriendCodeException('A friend code has 6 letters or numbers.');
+    }
+    final found = await _db.collection('friendCodes').doc(code).get();
+    final data = found.data();
+    if (!found.exists || data == null) {
+      throw const FriendCodeException('No one has that friend code.');
+    }
+    final friendUid = data['uid'] as String? ?? '';
+    if (friendUid.isEmpty) {
+      throw const FriendCodeException('No one has that friend code.');
+    }
+    if (friendUid == me.uid) {
+      throw const FriendCodeException('That is your own friend code.');
+    }
+    final mine = await _identity();
+    final myCode = (await _db.collection('users').doc(me.uid).get())
+            .data()?['friendCode'] as String? ??
+        '';
+    final friendName = data['name'] as String? ?? 'Friend';
+    final friendColor = (data['color'] as num?)?.toInt() ?? avatarColors.first;
+    final batch = _db.batch();
+    batch.set(_friends(me.uid).doc(friendUid), {
+      'name': friendName,
+      'color': friendColor,
+      'code': code,
+      'addedAtMs': DateTime.now().millisecondsSinceEpoch,
+    });
+    batch.set(_friends(friendUid).doc(me.uid), {
+      'name': mine.name,
+      'color': mine.color,
+      'code': myCode,
+      'addedAtMs': DateTime.now().millisecondsSinceEpoch,
+    });
+    await batch.commit();
+    return Friend(
+      uid: friendUid,
+      name: friendName,
+      colorValue: friendColor,
+      code: code,
+    );
+  }
+
+  Future<void> removeFriend(String friendUid) async {
+    final me = uid;
+    if (me == null) return;
+    await _friends(me).doc(friendUid).delete();
+    try {
+      await _friends(friendUid).doc(me).delete();
+    } catch (e) {
+      debugPrint('[Outly Cloud] reverse unfriend failed: $e');
     }
   }
 
@@ -206,7 +377,12 @@ class Cloud {
       'data': _galaData(gala),
       'memberIds': [me.uid],
       'members': {
-        me.uid: {'name': who.name, 'color': who.color, 'role': 'owner'},
+        me.uid: {
+          'name': who.name,
+          'color': who.color,
+          'role': 'owner',
+          'rsvp': 'going',
+        },
       },
       'updatedBy': me.uid,
       'updatedAtMs': DateTime.now().millisecondsSinceEpoch,
@@ -275,13 +451,14 @@ class Cloud {
   // ------------------------------------------------------------ members
 
   Future<void> setRole(String galaId, GroupMember member, String role) =>
-      _gala(galaId).update({
-        'members.${member.uid}': {
-          'name': member.name,
-          'color': member.colorValue,
-          'role': role,
-        },
-      });
+      _gala(galaId).update({'members.${member.uid}.role': role});
+
+  /// Your own answer: going, deciding or pass.
+  Future<void> setRsvp(String galaId, String rsvp) async {
+    final me = uid;
+    if (me == null) return;
+    await _gala(galaId).update({'members.$me.rsvp': rsvp});
+  }
 
   /// Removes someone, or lets a member leave when [memberUid] is their own.
   Future<void> removeMember(String galaId, String memberUid) async {
@@ -296,6 +473,9 @@ class Cloud {
   String _inviteId(String galaId, String email) =>
       '${galaId}_${email.trim().toLowerCase()}';
 
+  String _friendInviteId(String galaId, String friendUid) =>
+      '${galaId}_uid_$friendUid';
+
   Future<void> invite({
     required SharedGala gala,
     required String email,
@@ -308,13 +488,39 @@ class Cloud {
       'galaId': gala.id,
       'galaName': gala.name,
       'email': clean,
+      'uid': '',
       'role': role,
+      'status': 'pending',
       'invitedBy': me.uid,
       'invitedByName': who.name,
       'createdAtMs': DateTime.now().millisecondsSinceEpoch,
     });
   }
 
+  /// Invites a friend straight to the gala. No email address is needed and
+  /// the friend sees it in their invitations right away.
+  Future<void> inviteFriend({
+    required SharedGala gala,
+    required Friend friend,
+    required String role,
+  }) async {
+    final me = user!;
+    final who = await _identity();
+    await _db.collection('invites').doc(_friendInviteId(gala.id, friend.uid)).set({
+      'galaId': gala.id,
+      'galaName': gala.name,
+      'email': '',
+      'uid': friend.uid,
+      'inviteeName': friend.name,
+      'role': role,
+      'status': 'pending',
+      'invitedBy': me.uid,
+      'invitedByName': who.name,
+      'createdAtMs': DateTime.now().millisecondsSinceEpoch,
+    });
+  }
+
+  /// Invites the owner sent for this gala, including ones that were passed.
   Stream<List<GroupInvite>> invitesForGala(String galaId) => _db
       .collection('invites')
       .where('galaId', isEqualTo: galaId)
@@ -322,22 +528,60 @@ class Cloud {
       .snapshots()
       .map((snap) => snap.docs.map(GroupInvite.fromDoc).toList());
 
-  /// Invitations sent to the signed-in user's (verified) email address.
+  /// Invitations for the signed-in user: sent to their friend account, or to
+  /// their verified email. Ones they already passed on are hidden.
   Stream<List<GroupInvite>> myInvites() {
-    if (user == null || !verified || myEmail.isEmpty) {
-      return Stream.value(const []);
+    final me = uid;
+    if (user == null || me == null) return Stream.value(const []);
+    final byUid = _db.collection('invites').where('uid', isEqualTo: me);
+    final byEmail = (verified && myEmail.isNotEmpty)
+        ? _db.collection('invites').where('email', isEqualTo: myEmail)
+        : null;
+
+    late StreamController<List<GroupInvite>> controller;
+    StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? subUid;
+    StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? subEmail;
+    var fromUid = <GroupInvite>[];
+    var fromEmail = <GroupInvite>[];
+    void emit() {
+      final seen = <String>{};
+      final all = <GroupInvite>[];
+      for (final invite in [...fromUid, ...fromEmail]) {
+        if (invite.declined || !seen.add(invite.id)) continue;
+        all.add(invite);
+      }
+      if (!controller.isClosed) controller.add(all);
     }
-    return _db
-        .collection('invites')
-        .where('email', isEqualTo: myEmail)
-        .snapshots()
-        .map((snap) => snap.docs.map(GroupInvite.fromDoc).toList());
+
+    controller = StreamController<List<GroupInvite>>(
+      onListen: () {
+        subUid = byUid.snapshots().listen((snap) {
+          fromUid = snap.docs.map(GroupInvite.fromDoc).toList();
+          emit();
+        }, onError: controller.addError);
+        subEmail = byEmail?.snapshots().listen((snap) {
+          fromEmail = snap.docs.map(GroupInvite.fromDoc).toList();
+          emit();
+        }, onError: controller.addError);
+      },
+      onCancel: () async {
+        await subUid?.cancel();
+        await subEmail?.cancel();
+      },
+    );
+    return controller.stream;
   }
 
+  /// Owner cancels an invite, or clears one that was passed.
   Future<void> cancelInvite(GroupInvite invite) =>
       _db.collection('invites').doc(invite.id).delete();
 
-  Future<void> acceptInvite(GroupInvite invite) async {
+  /// The invited person says "Pass". The owner still sees that they passed.
+  Future<void> declineInvite(GroupInvite invite) =>
+      _db.collection('invites').doc(invite.id).update({'status': 'declined'});
+
+  /// Joins the gala as "going" or "deciding".
+  Future<void> acceptInvite(GroupInvite invite, {String rsvp = 'going'}) async {
     final me = user!;
     final who = await _identity();
     final batch = _db.batch();
@@ -347,6 +591,7 @@ class Cloud {
         'name': who.name,
         'color': who.color,
         'role': invite.role,
+        'rsvp': rsvpValues.contains(rsvp) ? rsvp : 'going',
       },
     });
     batch.delete(_db.collection('invites').doc(invite.id));

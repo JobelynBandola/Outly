@@ -61,6 +61,7 @@ class SharedSection extends StatelessWidget {
                       ),
                       subtitle: Text(
                         '${shortDateRange(g.toGala().date, g.toGala().endDate)}'
+                        ' · ${rsvpLabels[g.rsvpOf(user.uid)] ?? ''}'
                         ' · ${roleLabels[g.roleOf(user.uid)] ?? ''}',
                       ),
                       trailing: const Icon(Icons.chevron_right),

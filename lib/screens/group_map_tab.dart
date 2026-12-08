@@ -180,9 +180,12 @@ class _GroupMapTabState extends State<GroupMapTab> {
       stream: locationStream,
       builder: (context, snap) {
         // Ignore positions older than 3 hours; they are no longer useful.
+        // Only current members, and nothing older than 3 hours.
         final people = [
           for (final l in snap.data ?? const <SharedLocation>[])
-            if (DateTime.now().difference(l.updatedAt).inHours < 3) l,
+            if (DateTime.now().difference(l.updatedAt).inHours < 3 &&
+                widget.group.member(l.uid) != null)
+              l,
         ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
         final points = [
           for (final l in people) LatLng(l.latitude, l.longitude),
@@ -343,11 +346,22 @@ class _GroupMapTabState extends State<GroupMapTab> {
                       Positioned(
                         top: 8,
                         right: 8,
-                        child: FloatingActionButton.small(
-                          heroTag: 'fit-group-map',
-                          tooltip: 'Show everyone',
-                          onPressed: () => fit(points),
-                          child: const Icon(Icons.zoom_out_map),
+                        child: Column(
+                          children: [
+                            FloatingActionButton.small(
+                              heroTag: 'fit-group-map',
+                              tooltip: 'Show everyone',
+                              onPressed: () => fit(points),
+                              child: const Icon(Icons.zoom_out_map),
+                            ),
+                            const SizedBox(height: 8),
+                            FloatingActionButton.small(
+                              heroTag: 'open-group-chat',
+                              tooltip: 'Message the group',
+                              onPressed: () => DefaultTabController.maybeOf(context)?.animateTo(0),
+                              child: const Icon(Icons.forum_rounded),
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -404,7 +418,16 @@ class _GroupMapTabState extends State<GroupMapTab> {
   }
 
   String _subtitle(SharedLocation l, List<SharedLocation> all, String? me) {
-    final parts = <String>['Updated ${_ago(l.updatedAt)}'];
+    final parts = <String>[];
+    final meet = widget.group.toGala().places;
+    if (meet.isNotEmpty) {
+      // Distance to the first stop, so everyone can see who is close.
+      final stop = meet.first;
+      final km = distanceKm(l.latitude, l.longitude, stop.latitude, stop.longitude);
+      final name = stop.name.isEmpty ? 'the meet-up' : stop.name.split(',').first.trim();
+      parts.add(km < 0.15 ? 'At $name' : '${distanceLabel(km)} from $name');
+    }
+    parts.add('Updated ${_ago(l.updatedAt)}');
     if (l.uid != me) {
       SharedLocation? mine;
       for (final x in all) {

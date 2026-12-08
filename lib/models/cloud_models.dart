@@ -18,6 +18,28 @@ const roleHints = {
   'viewer': 'Can see the plan and read the chat only.',
 };
 
+/// How an invited person answers: going, still deciding, or passing.
+const rsvpValues = ['going', 'deciding', 'pass'];
+
+const rsvpLabels = {
+  'going': 'Going',
+  'deciding': 'Deciding',
+  'pass': 'Passed',
+};
+
+/// Friend codes avoid look-alike characters (0/O, 1/I).
+const friendCodeAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const friendCodeLength = 6;
+
+/// Uppercases and strips spaces/dashes so "abc-123" matches "ABC123".
+String normalizeFriendCode(String input) =>
+    input.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+
+/// Shows a code as ABC-123.
+String prettyFriendCode(String code) => code.length == friendCodeLength
+    ? '${code.substring(0, 3)}-${code.substring(3)}'
+    : code;
+
 /// Avatar colours people can pick for their profile.
 const avatarColors = [
   0xFF2E7D32,
@@ -37,12 +59,16 @@ class UserProfile {
     required this.email,
     this.bio = '',
     this.colorValue = 0xFF2E7D32,
+    this.friendCode = '',
   });
   final String uid;
   final String displayName;
   final String email;
   final String bio;
   final int colorValue;
+
+  /// Short code other people type to add you as a friend.
+  final String friendCode;
 
   factory UserProfile.fromDoc(
     String uid,
@@ -56,6 +82,31 @@ class UserProfile {
       email: d['email'] as String? ?? fallbackEmail,
       bio: d['bio'] as String? ?? '',
       colorValue: (d['color'] as num?)?.toInt() ?? avatarColors.first,
+      friendCode: d['friendCode'] as String? ?? '',
+    );
+  }
+}
+
+/// Someone you added with their friend code.
+class Friend {
+  const Friend({
+    required this.uid,
+    required this.name,
+    required this.colorValue,
+    required this.code,
+  });
+  final String uid;
+  final String name;
+  final int colorValue;
+  final String code;
+
+  factory Friend.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
+    final d = doc.data() ?? const <String, dynamic>{};
+    return Friend(
+      uid: doc.id,
+      name: d['name'] as String? ?? 'Friend',
+      colorValue: (d['color'] as num?)?.toInt() ?? avatarColors.first,
+      code: d['code'] as String? ?? '',
     );
   }
 }
@@ -66,11 +117,15 @@ class GroupMember {
     required this.name,
     required this.role,
     required this.colorValue,
+    this.rsvp = 'going',
   });
   final String uid;
   final String name;
   final String role;
   final int colorValue;
+
+  /// going, deciding or pass.
+  final String rsvp;
 
   bool get isOwner => role == 'owner';
 
@@ -80,6 +135,7 @@ class GroupMember {
         name: map['name'] as String? ?? 'Member',
         role: map['role'] as String? ?? 'viewer',
         colorValue: (map['color'] as num?)?.toInt() ?? avatarColors.first,
+        rsvp: rsvpValues.contains(map['rsvp']) ? map['rsvp'] as String : 'going',
       );
 }
 
@@ -139,6 +195,9 @@ class SharedGala {
   }
 
   String roleOf(String? uid) => member(uid)?.role ?? '';
+  String rsvpOf(String? uid) => member(uid)?.rsvp ?? 'going';
+
+  int countRsvp(String rsvp) => members.where((m) => m.rsvp == rsvp).length;
   bool canEdit(String? uid) => const ['owner', 'editor'].contains(roleOf(uid));
   bool canPost(String? uid) =>
       const ['owner', 'editor', 'member'].contains(roleOf(uid));
@@ -152,6 +211,9 @@ class GroupInvite {
     required this.email,
     required this.role,
     required this.invitedByName,
+    this.uid = '',
+    this.inviteeName = '',
+    this.status = 'pending',
   });
   final String id;
   final String galaId;
@@ -159,6 +221,18 @@ class GroupInvite {
   final String email;
   final String role;
   final String invitedByName;
+
+  /// Set when the invite was sent to a friend by uid instead of by email.
+  final String uid;
+  final String inviteeName;
+
+  /// pending, or declined once the person chose Pass.
+  final String status;
+
+  bool get declined => status == 'declined';
+  String get label => inviteeName.isNotEmpty
+      ? inviteeName
+      : (email.isNotEmpty ? email : 'Friend');
 
   factory GroupInvite.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
     final d = doc.data() ?? const <String, dynamic>{};
@@ -169,6 +243,9 @@ class GroupInvite {
       email: d['email'] as String? ?? '',
       role: d['role'] as String? ?? 'viewer',
       invitedByName: d['invitedByName'] as String? ?? '',
+      uid: d['uid'] as String? ?? '',
+      inviteeName: d['inviteeName'] as String? ?? '',
+      status: d['status'] as String? ?? 'pending',
     );
   }
 }

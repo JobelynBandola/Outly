@@ -19,7 +19,8 @@ import '../services/local_store.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
 import '../widgets/nearby_section.dart';
-import '../widgets/participant_dialog.dart';
+import '../services/people.dart';
+import '../widgets/add_people_sheet.dart';
 import '../widgets/plan_card.dart';
 import 'pin_picker_page.dart';
 
@@ -113,23 +114,59 @@ class _GalaEditorState extends State<GalaEditor> {
     super.dispose();
   }
 
+  /// Opens the add-people sheet: pick friends who use Outly, or type a name
+  /// for someone who does not have the app.
   Future<void> addParticipantDirectly() async {
-    final result = await showDialog<Participant>(
-      context: context,
-      builder: (_) => const ParticipantDialog(),
-    );
-    if (result != null) {
+    final picked = await showAddPeopleSheet(context, people: peopleList);
+    if (picked == null || picked.isEmpty) return;
+    for (final result in picked) {
       final index = peopleList.indexWhere((person) => person.id == result.id);
       if (index == -1) {
         peopleList.add(result);
       } else {
         peopleList[index] = result;
       }
-      await LocalStore().saveParticipants(peopleList);
-      setState(() {
-        selected.add(result.id);
-      });
     }
+    await LocalStore().saveParticipants(peopleList);
+    setState(() {
+      selected.addAll(picked.map((person) => person.id));
+    });
+  }
+
+  /// Deletes someone from your people list entirely (every gala on this phone).
+  /// The gala being edited is updated through the ticked list, so the edit
+  /// screen's own copy is cleaned too.
+  final deletedPeople = <String>{};
+
+  Future<void> deletePerson(Participant person) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Delete ${person.name.isEmpty ? 'this person' : person.name}?'),
+        content: const Text(
+          'They will be removed from every gala guest list on this phone, '
+          'and any expenses split with them.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await deleteParticipantEverywhere(LocalStore(), person);
+    if (!mounted) return;
+    setState(() {
+      deletedPeople.add(person.id);
+      peopleList.removeWhere((p) => p.id == person.id);
+      selected.remove(person.id);
+    });
   }
 
   /// Names of the participants ticked in the participant list, for the plan image.
@@ -567,9 +604,7 @@ class _GalaEditorState extends State<GalaEditor> {
       // Keep the previous thumbnail if capturing fails.
     }
     if (!mounted) return;
-    Navigator.pop(
-      context,
-      Gala(
+    var result = Gala(
         id: widget.gala?.id,
         name: name.text.trim(),
         date: date,
@@ -585,10 +620,13 @@ class _GalaEditorState extends State<GalaEditor> {
         weatherCode: weatherCode,
         thumbnail: thumb,
         participantIds: selected.toList(),
-        // The editor doesn't touch expenses, so carry them over unchanged.
+        // Expenses are carried over, minus anyone deleted in this editor.
         expenses: widget.gala?.expenses ?? const [],
-      ),
-    );
+      );
+    for (final id in deletedPeople) {
+      result = withoutParticipant(result, id);
+    }
+    Navigator.pop(context, result);
   }
 
   void message(String text) =>
@@ -971,7 +1009,7 @@ class _GalaEditorState extends State<GalaEditor> {
                 Expanded(
                   child: HintText(
                     peopleList.isEmpty
-                        ? 'No participants yet. Tap "Add participants" to create one.'
+                        ? 'No participants yet. Add a friend or type a name.'
                         : 'Select participants or add new ones:',
                   ),
                 ),
@@ -992,7 +1030,14 @@ class _GalaEditorState extends State<GalaEditor> {
                 contentPadding: EdgeInsets.zero,
                 value: selected.contains(person.id),
                 title: Text(person.name.isEmpty ? 'Unnamed' : person.name),
-                subtitle: person.email.isEmpty ? null : Text(person.email),
+                subtitle: person.hasApp
+                    ? const Text('Friend on Outly')
+                    : (person.email.isEmpty ? const Text('No app') : Text(person.email)),
+                secondary: IconButton(
+                  tooltip: 'Delete person',
+                  icon: const Icon(Icons.delete_outline, color: Color(0xFFE05545)),
+                  onPressed: () => deletePerson(person),
+                ),
                 onChanged: (value) => setState(
                   () => value == true
                       ? selected.add(person.id)

@@ -18,6 +18,7 @@ import '../widgets/shared_section.dart';
 import '../widgets/theme_menu.dart';
 import 'gala_detail_page.dart';
 import 'gala_editor.dart';
+import 'group_page.dart';
 import 'participants_page.dart';
 import 'profile_page.dart';
 
@@ -55,6 +56,11 @@ class _HomeScreenState extends State<HomeScreen> {
         if (mounted) setState(() => groups = []);
         return;
       }
+      // Make sure this account has a friend code (older accounts do not).
+      unawaited(Cloud.instance.ensureFriendCode().catchError((Object e) {
+        debugPrint('[Outly] friend code: $e');
+        return '';
+      }));
       groupsSub = Cloud.instance.myGroups().listen(
         (list) {
           groups = list;
@@ -180,6 +186,19 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) setState(() {});
   }
 
+  /// Jumps straight to a gala's group chat (0) or live tracker (1).
+  Future<void> openGroup(Gala gala, int tab) => Navigator.push<void>(
+    context,
+    MaterialPageRoute(
+      builder: (_) => GroupPage(
+        galaId: gala.id,
+        title: gala.name,
+        localGala: gala,
+        initialTab: tab,
+      ),
+    ),
+  );
+
   Future<void> deleteGala(Gala gala) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -283,7 +302,7 @@ class _HomeScreenState extends State<HomeScreen> {
           NavigationDestination(
             icon: Icon(Icons.people_outline),
             selectedIcon: Icon(Icons.people),
-            label: 'Participants',
+            label: 'People',
           ),
           NavigationDestination(
             icon: Icon(Icons.account_circle_outlined),
@@ -617,6 +636,26 @@ class _HomeScreenState extends State<HomeScreen> {
                             icon: Icons.people_outline,
                           ),
                           if (gala.tags.isNotEmpty) pill(gala.tags.first),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: FilledButton.tonalIcon(
+                              onPressed: () => openGroup(gala, 0),
+                              icon: const Icon(Icons.forum_rounded, size: 18),
+                              label: const Text('Chat'),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: FilledButton.tonalIcon(
+                              onPressed: () => openGroup(gala, 1),
+                              icon: const Icon(Icons.my_location_rounded, size: 18),
+                              label: const Text('Tracker'),
+                            ),
+                          ),
                         ],
                       ),
                     ],
