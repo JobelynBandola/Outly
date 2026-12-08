@@ -60,6 +60,20 @@ class _AuthFormState extends State<AuthForm> {
     }
   }
 
+  Future<void> google() async {
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      await Cloud.instance.signInWithGoogle();
+    } catch (e) {
+      if (mounted) setState(() => error = Cloud.friendlyAuthError(e));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> forgot() async {
     final mail = email.text.trim();
     if (mail.isEmpty) {
@@ -94,6 +108,30 @@ class _AuthFormState extends State<AuthForm> {
             'share your location.',
           ),
           const SizedBox(height: 16),
+          OutlinedButton.icon(
+            onPressed: busy ? null : google,
+            icon: const Text(
+              'G',
+              style: TextStyle(
+                fontWeight: FontWeight.w900,
+                fontSize: 18,
+                color: Color(0xFF4285F4),
+              ),
+            ),
+            label: const Text('Continue with Google'),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              const Expanded(child: Divider()),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Text('or', style: TextStyle(color: context.muted)),
+              ),
+              const Expanded(child: Divider()),
+            ],
+          ),
+          const SizedBox(height: 12),
           if (signUp) ...[
             TextField(
               controller: name,

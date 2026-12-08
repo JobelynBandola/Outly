@@ -1,14 +1,16 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../models/cloud_models.dart';
 import '../services/cloud.dart';
+import '../services/location_sharing.dart';
 import '../theme/app_theme.dart';
 import '../widgets/auth_form.dart';
 import '../widgets/common.dart';
-import 'participants_page.dart' show FriendCodeCard;
 
-/// Profile tab: sign in, edit your profile, answer invitations.
+/// Profile tab: sign in, edit your profile, your friend code.
 class ProfilePage extends StatelessWidget {
   const ProfilePage({super.key});
 
@@ -138,12 +140,13 @@ class _SignedIn extends StatelessWidget {
         const FriendCodeCard(),
         const SizedBox(height: 12),
         if (!user.emailVerified) const _VerifyCard(),
-        // Invitations sent to a friend account arrive without email
-        // verification; ones sent by email still need a verified email.
-        const _Invitations(),
         const SizedBox(height: 12),
         OutlinedButton.icon(
-          onPressed: cloud.signOut,
+          onPressed: () async {
+            // Stop sharing (and remove shared positions) while still signed in.
+            await LocationSharing.instance.stopAll();
+            await cloud.signOut();
+          },
           icon: const Icon(Icons.logout),
           label: const Text('Sign out'),
         ),
@@ -221,94 +224,6 @@ class _VerifyCardState extends State<_VerifyCard> {
         ],
       ),
     ),
-  );
-}
-
-class _Invitations extends StatelessWidget {
-  const _Invitations();
-
-  /// [rsvp] is going, deciding or pass.
-  Future<void> answer(BuildContext context, GroupInvite invite, String rsvp) async {
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      if (rsvp == 'pass') {
-        await Cloud.instance.declineInvite(invite);
-        messenger.showSnackBar(
-          SnackBar(content: Text('You passed on "${invite.galaName}".')),
-        );
-      } else {
-        await Cloud.instance.acceptInvite(invite, rsvp: rsvp);
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(
-              rsvp == 'going'
-                  ? 'You are going to "${invite.galaName}". Find it on the Galas tab.'
-                  : 'Marked as deciding for "${invite.galaName}". You can change it any time.',
-            ),
-          ),
-        );
-      }
-    } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(Cloud.friendlyAuthError(e))));
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => StreamBuilder<List<GroupInvite>>(
-    stream: Cloud.instance.myInvites(),
-    builder: (context, snap) {
-      final invites = snap.data ?? const [];
-      if (invites.isEmpty) {
-        return const MessageCard('No pending invitations.');
-      }
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text('Invitations', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
-          const SizedBox(height: 8),
-          for (final invite in invites)
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      invite.galaName,
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${invite.invitedByName.isEmpty ? 'Someone' : invite.invitedByName} '
-                      'invited you · ${roleLabels[invite.role] ?? invite.role}',
-                      style: TextStyle(color: context.muted, fontSize: 13),
-                    ),
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      children: [
-                        FilledButton(
-                          onPressed: () => answer(context, invite, 'going'),
-                          child: const Text("I'm going"),
-                        ),
-                        FilledButton.tonal(
-                          onPressed: () => answer(context, invite, 'deciding'),
-                          child: const Text('Deciding'),
-                        ),
-                        TextButton(
-                          onPressed: () => answer(context, invite, 'pass'),
-                          child: const Text('Pass'),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-        ],
-      );
-    },
   );
 }
 
@@ -413,5 +328,81 @@ class _ProfileDialogState extends State<_ProfileDialog> {
       TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
       FilledButton(onPressed: save, child: const Text('Save')),
     ],
+  );
+}
+
+/// Shows your own friend code with copy and share buttons.
+class FriendCodeCard extends StatelessWidget {
+  const FriendCodeCard({super.key});
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<UserProfile?>(
+    stream: Cloud.instance.profileStream(),
+    builder: (context, snap) {
+      final code = snap.data?.friendCode ?? '';
+      final pretty = prettyFriendCode(code);
+      return Card(
+        color: context.soft,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Your friend code',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                code.isEmpty ? 'Creating your code…' : pretty,
+                style: TextStyle(
+                  fontSize: 28,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 3,
+                  color: context.brandColor,
+                ),
+              ),
+              const SizedBox(height: 4),
+              HintText(
+                'Share it so friends can send you a request. They only see your name.',
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: code.isEmpty
+                        ? null
+                        : () async {
+                            await Clipboard.setData(ClipboardData(text: pretty));
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('Friend code copied.')),
+                              );
+                            }
+                          },
+                    icon: const Icon(Icons.copy, size: 18),
+                    label: const Text('Copy'),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: code.isEmpty
+                        ? null
+                        : () => SharePlus.instance.share(
+                            ShareParams(
+                              text:
+                                  'Add me on Outly! Open Outly, go to People, '
+                                  'and send me a friend request with my code: $pretty',
+                            ),
+                          ),
+                    icon: const Icon(Icons.ios_share, size: 18),
+                    label: const Text('Share'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    },
   );
 }

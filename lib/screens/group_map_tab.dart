@@ -1,8 +1,5 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -10,107 +7,8 @@ import '../core/constants.dart';
 import '../core/geo.dart';
 import '../models/cloud_models.dart';
 import '../services/cloud.dart';
+import '../services/location_sharing.dart';
 import '../theme/app_theme.dart';
-
-/// Shares this phone's position with the group while it is switched on.
-///
-/// Sharing is off by default, runs only while the group page is open, and is
-/// switched off (and the shared position deleted) when the page is closed.
-class LocationSharer extends ChangeNotifier {
-  LocationSharer(this.galaId);
-  final String galaId;
-
-  bool sharing = false;
-  bool starting = false;
-  String? error;
-  Position? last;
-
-  StreamSubscription<Position>? _sub;
-  ({String name, int color})? _who;
-  bool _disposed = false;
-
-  Future<void> start() async {
-    if (sharing || starting) return;
-    starting = true;
-    error = null;
-    notifyListeners();
-    try {
-      if (!await Geolocator.isLocationServiceEnabled()) {
-        error = 'Turn on location services on your phone first.';
-        return;
-      }
-      var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
-      if (permission == LocationPermission.denied) {
-        error = 'Location permission was denied.';
-        return;
-      }
-      if (permission == LocationPermission.deniedForever) {
-        error = 'Location is blocked for Outly. Allow it in your phone settings.';
-        return;
-      }
-      _who = await Cloud.instance.identity();
-      final first = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
-      );
-      await _publish(first);
-      sharing = true;
-      _sub = Geolocator.getPositionStream(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          distanceFilter: 20,
-        ),
-      ).listen(
-        (position) => _publish(position).catchError((Object e) {
-          debugPrint('[Outly Cloud] publish location failed: $e');
-        }),
-        onError: (Object e) {
-          error = 'Lost your location signal.';
-          if (!_disposed) notifyListeners();
-        },
-      );
-    } catch (e) {
-      error = 'Could not start sharing: ${Cloud.friendlyAuthError(e)}';
-      await _sub?.cancel();
-      _sub = null;
-      sharing = false;
-    } finally {
-      starting = false;
-      if (!_disposed) notifyListeners();
-    }
-  }
-
-  Future<void> _publish(Position p) {
-    last = p;
-    final who = _who!;
-    return Cloud.instance.publishLocation(
-      galaId,
-      name: who.name,
-      color: who.color,
-      latitude: p.latitude,
-      longitude: p.longitude,
-    );
-  }
-
-  Future<void> stop() async {
-    await _sub?.cancel();
-    _sub = null;
-    final wasSharing = sharing;
-    sharing = false;
-    if (!_disposed) notifyListeners();
-    if (wasSharing) await Cloud.instance.stopSharingLocation(galaId);
-  }
-
-  @override
-  void dispose() {
-    _disposed = true;
-    _sub?.cancel();
-    if (sharing) Cloud.instance.stopSharingLocation(galaId);
-    super.dispose();
-  }
-}
 
 String _ago(DateTime t) {
   final d = DateTime.now().difference(t);
@@ -122,9 +20,8 @@ String _ago(DateTime t) {
 
 /// Live map of everyone who is sharing, plus the gala's planned stops.
 class GroupMapTab extends StatefulWidget {
-  const GroupMapTab({super.key, required this.group, required this.sharer});
+  const GroupMapTab({super.key, required this.group});
   final SharedGala group;
-  final LocationSharer sharer;
   @override
   State<GroupMapTab> createState() => _GroupMapTabState();
 }
@@ -174,7 +71,7 @@ class _GroupMapTabState extends State<GroupMapTab> {
   @override
   Widget build(BuildContext context) {
     final me = Cloud.instance.uid;
-    final sharer = widget.sharer;
+    final sharer = LocationSharing.instance;
     final places = stops;
     return StreamBuilder<List<SharedLocation>>(
       stream: locationStream,
@@ -211,8 +108,8 @@ class _GroupMapTabState extends State<GroupMapTab> {
                       Row(
                         children: [
                           Icon(
-                            sharer.sharing ? Icons.location_on : Icons.location_off_outlined,
-                            color: sharer.sharing ? context.brandColor : context.muted,
+                            sharer.isSharing(widget.group.id) ? Icons.location_on : Icons.location_off_outlined,
+                            color: sharer.isSharing(widget.group.id) ? context.brandColor : context.muted,
                           ),
                           const SizedBox(width: 10),
                           Expanded(
@@ -224,8 +121,8 @@ class _GroupMapTabState extends State<GroupMapTab> {
                                   style: TextStyle(fontWeight: FontWeight.w800),
                                 ),
                                 Text(
-                                  sharer.sharing
-                                      ? 'Visible to this group while Outly is open on this screen.'
+                                  sharer.isSharing(widget.group.id)
+                                      ? 'Visible to this group, even when you close this screen or leave the app. Stops after 12 hours.'
                                       : 'Off. Nobody can see where you are.',
                                   style: TextStyle(color: context.muted, fontSize: 12),
                                 ),
@@ -243,8 +140,10 @@ class _GroupMapTabState extends State<GroupMapTab> {
                             )
                           else
                             Switch(
-                              value: sharer.sharing,
-                              onChanged: (on) => on ? sharer.start() : sharer.stop(),
+                              value: sharer.isSharing(widget.group.id),
+                              onChanged: (on) => on
+                                  ? sharer.start(widget.group.id)
+                                  : sharer.stop(widget.group.id),
                             ),
                         ],
                       ),

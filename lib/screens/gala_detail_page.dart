@@ -240,16 +240,6 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
       appBar: AppBar(
         title: Text(gala.name, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
-          IconButton(
-            tooltip: 'Add to calendar',
-            onPressed: addToCalendar,
-            icon: const Icon(Icons.event_available_outlined),
-          ),
-          IconButton(
-            tooltip: 'Share with friends',
-            onPressed: shareWithFriends,
-            icon: const Icon(Icons.group_outlined),
-          ),
           if (!widget.readOnly)
             IconButton(
               tooltip: 'Edit gala',

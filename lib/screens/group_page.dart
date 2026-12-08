@@ -5,6 +5,7 @@ import 'package:share_plus/share_plus.dart';
 import '../models/cloud_models.dart';
 import '../models/gala.dart';
 import '../services/cloud.dart';
+import '../services/location_sharing.dart';
 import '../theme/app_theme.dart';
 import '../widgets/auth_form.dart';
 import '../widgets/common.dart';
@@ -35,14 +36,6 @@ class GroupPage extends StatefulWidget {
 }
 
 class _GroupPageState extends State<GroupPage> {
-  late final LocationSharer sharer = LocationSharer(widget.galaId);
-
-  @override
-  void dispose() {
-    sharer.dispose();
-    super.dispose();
-  }
-
   Scaffold shell(Widget body, {PreferredSizeWidget? bottom}) => Scaffold(
     appBar: AppBar(
       title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -97,8 +90,8 @@ class _GroupPageState extends State<GroupPage> {
                 TabBarView(
                   children: [
                     GroupChatTab(group: group),
-                    GroupMapTab(group: group, sharer: sharer),
-                    _PeopleTab(group: group, sharer: sharer),
+                    GroupMapTab(group: group),
+                    _PeopleTab(group: group),
                   ],
                 ),
                 bottom: const TabBar(
@@ -182,9 +175,8 @@ class _StartCardState extends State<_StartCard> {
 }
 
 class _PeopleTab extends StatelessWidget {
-  const _PeopleTab({required this.group, required this.sharer});
+  const _PeopleTab({required this.group});
   final SharedGala group;
-  final LocationSharer sharer;
 
   void say(BuildContext context, String text) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -237,7 +229,7 @@ class _PeopleTab extends StatelessWidget {
     try {
       await Cloud.instance.setRsvp(group.id, rsvp);
       // Someone who passed should not keep showing up on the tracker.
-      if (rsvp == 'pass') await sharer.stop();
+      if (rsvp == 'pass') await LocationSharing.instance.stop(group.id);
     } catch (e) {
       if (context.mounted) say(context, Cloud.friendlyAuthError(e));
     }
@@ -291,7 +283,7 @@ class _PeopleTab extends StatelessWidget {
     }
     final me = Cloud.instance.uid!;
     try {
-      await Cloud.instance.stopSharingLocation(group.id);
+      await LocationSharing.instance.stop(group.id);
       await Cloud.instance.removeMember(group.id, me);
       if (context.mounted) Navigator.of(context).popUntil((route) => route.isFirst);
     } catch (e) {

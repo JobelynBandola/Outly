@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import '../firebase_options.dart';
 import '../models/cloud_models.dart';
 import '../models/gala.dart';
+import '../models/participant.dart';
 
 /// A friend-code problem with a message that can be shown to the person.
 class FriendCodeException implements Exception {
@@ -87,6 +88,51 @@ class Cloud {
     }
   }
 
+  /// Signs in (or creates the account) with Google. Firebase runs the Google
+  /// sign-in page itself, so no extra package is needed. Returns false when
+  /// the person closed the Google page without choosing an account.
+  Future<bool> signInWithGoogle() async {
+    final provider = GoogleAuthProvider()
+      ..addScope('email')
+      ..setCustomParameters({'prompt': 'select_account'});
+    final UserCredential cred;
+    try {
+      cred = await _auth.signInWithProvider(provider);
+    } on FirebaseAuthException catch (e) {
+      if (const [
+        'canceled',
+        'cancelled',
+        'web-context-canceled',
+        'web-context-cancelled',
+        'popup-closed-by-user',
+      ].contains(e.code)) {
+        return false;
+      }
+      rethrow;
+    }
+    final user = cred.user;
+    if (user == null) return false;
+    final email = (user.email ?? '').trim().toLowerCase();
+    var name = (user.displayName ?? '').trim();
+    if (name.isEmpty) name = email.split('@').first;
+    // First time here: set up the same profile an email sign-up creates.
+    final ref = _db.collection('users').doc(user.uid);
+    if (!(await ref.get()).exists) {
+      await ref.set({
+        'displayName': name,
+        'email': email,
+        'bio': '',
+        'color': avatarColors.first,
+      });
+    }
+    try {
+      await ensureFriendCode();
+    } catch (e) {
+      debugPrint('[Outly Cloud] friend code failed: $e');
+    }
+    return true;
+  }
+
   Future<void> signIn(String email, String password) =>
       _auth.signInWithEmailAndPassword(email: email.trim(), password: password);
 
@@ -115,6 +161,12 @@ class Cloud {
         'wrong-password' ||
         'invalid-credential' => 'Wrong email or password.',
         'email-already-in-use' => 'An account with that email already exists.',
+        'account-exists-with-different-credential' =>
+          'An account with that email already exists. Sign in with your '
+              'password instead.',
+        'operation-not-allowed' =>
+          'Google sign-in is not turned on yet. Enable it in the Firebase '
+              'console under Authentication.',
         'weak-password' => 'Choose a password with at least 6 characters.',
         'network-request-failed' => 'No connection. Check your internet.',
         'too-many-requests' => 'Too many attempts. Try again in a moment.',
@@ -282,9 +334,42 @@ class Cloud {
     });
   }
 
-  /// Adds the person who owns [rawCode] as a friend, on both sides.
+  // ----------------------------------------------------- friend requests
+
+  CollectionReference<Map<String, dynamic>> get _requests =>
+      _db.collection('friendRequests');
+
+  String _requestId(String fromUid, String toUid) => '${fromUid}_$toUid';
+
+  /// Requests other people sent you that you have not answered yet.
+  Stream<List<FriendRequest>> incomingFriendRequests() {
+    final me = uid;
+    if (me == null) return Stream.value(const []);
+    return _requests.where('toUid', isEqualTo: me).snapshots().map(
+      (snap) => snap.docs
+          .map(FriendRequest.fromDoc)
+          .where((r) => !r.declined)
+          .toList(),
+    );
+  }
+
+  /// Requests you sent. A declined one still shows as waiting, so nobody is
+  /// told that someone turned them down.
+  Stream<List<FriendRequest>> outgoingFriendRequests() {
+    final me = uid;
+    if (me == null) return Stream.value(const []);
+    return _requests
+        .where('fromUid', isEqualTo: me)
+        .snapshots()
+        .map((snap) => snap.docs.map(FriendRequest.fromDoc).toList());
+  }
+
+  /// Sends a friend request to the person who owns [rawCode]. Nothing is
+  /// added to either friends list until they accept.
+  ///
+  /// If they already sent you a request, that one is accepted instead.
   /// Throws a [FriendCodeException] with a message that is safe to show.
-  Future<Friend> addFriendByCode(String rawCode) async {
+  Future<FriendRequestOutcome> sendFriendRequest(String rawCode) async {
     final me = user;
     if (me == null) throw const FriendCodeException('Sign in first.');
     final code = normalizeFriendCode(rawCode);
@@ -293,43 +378,92 @@ class Cloud {
     }
     final found = await _db.collection('friendCodes').doc(code).get();
     final data = found.data();
-    if (!found.exists || data == null) {
-      throw const FriendCodeException('No one has that friend code.');
-    }
-    final friendUid = data['uid'] as String? ?? '';
-    if (friendUid.isEmpty) {
+    final friendUid = (data?['uid'] as String?) ?? '';
+    if (!found.exists || data == null || friendUid.isEmpty) {
       throw const FriendCodeException('No one has that friend code.');
     }
     if (friendUid == me.uid) {
       throw const FriendCodeException('That is your own friend code.');
     }
-    final mine = await _identity();
-    final myCode = (await _db.collection('users').doc(me.uid).get())
-            .data()?['friendCode'] as String? ??
-        '';
     final friendName = data['name'] as String? ?? 'Friend';
     final friendColor = (data['color'] as num?)?.toInt() ?? avatarColors.first;
-    final batch = _db.batch();
-    batch.set(_friends(me.uid).doc(friendUid), {
-      'name': friendName,
-      'color': friendColor,
-      'code': code,
-      'addedAtMs': DateTime.now().millisecondsSinceEpoch,
-    });
-    batch.set(_friends(friendUid).doc(me.uid), {
-      'name': mine.name,
-      'color': mine.color,
-      'code': myCode,
-      'addedAtMs': DateTime.now().millisecondsSinceEpoch,
-    });
-    await batch.commit();
-    return Friend(
+    final person = Friend(
       uid: friendUid,
       name: friendName,
       colorValue: friendColor,
       code: code,
     );
+
+    if ((await _friends(me.uid).doc(friendUid).get()).exists) {
+      throw FriendCodeException('You are already friends with $friendName.');
+    }
+
+    // They already asked you: say yes instead of sending a second request.
+    final theirs = await _requests.doc(_requestId(friendUid, me.uid)).get();
+    if (theirs.exists && !FriendRequest.fromDoc(theirs).declined) {
+      await acceptFriendRequest(FriendRequest.fromDoc(theirs));
+      return FriendRequestOutcome(person: person, nowFriends: true);
+    }
+
+    final mine = _requests.doc(_requestId(me.uid, friendUid));
+    if ((await mine.get()).exists) {
+      throw FriendCodeException('You already sent $friendName a request.');
+    }
+    final who = await _identity();
+    final myCode = (await _db.collection('users').doc(me.uid).get())
+            .data()?['friendCode'] as String? ??
+        '';
+    await mine.set({
+      'fromUid': me.uid,
+      'toUid': friendUid,
+      'fromName': who.name,
+      'fromColor': who.color,
+      'fromCode': myCode,
+      'toName': friendName,
+      'toColor': friendColor,
+      'status': 'pending',
+      'createdAtMs': DateTime.now().millisecondsSinceEpoch,
+    });
+    return FriendRequestOutcome(person: person, nowFriends: false);
   }
+
+  /// Accepts a request sent to you: both of you become friends.
+  Future<void> acceptFriendRequest(FriendRequest request) async {
+    final me = user;
+    if (me == null) throw const FriendCodeException('Sign in first.');
+    final who = await _identity();
+    final myCode = (await _db.collection('users').doc(me.uid).get())
+            .data()?['friendCode'] as String? ??
+        '';
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final batch = _db.batch();
+    batch.set(_friends(me.uid).doc(request.fromUid), {
+      'name': request.fromName,
+      'color': request.fromColor,
+      'code': request.fromCode,
+      'addedAtMs': now,
+    });
+    batch.set(_friends(request.fromUid).doc(me.uid), {
+      'name': who.name,
+      'color': who.color,
+      'code': myCode,
+      'addedAtMs': now,
+    });
+    batch.delete(_requests.doc(request.id));
+    // If you had also asked them at the same moment, clear that one too.
+    final crossed = _requests.doc(_requestId(me.uid, request.fromUid));
+    if ((await crossed.get()).exists) batch.delete(crossed);
+    await batch.commit();
+  }
+
+  /// Says no. The request is kept (hidden from you) so the sender cannot
+  /// keep sending it, and the sender is not told.
+  Future<void> declineFriendRequest(FriendRequest request) =>
+      _requests.doc(request.id).update({'status': 'declined'});
+
+  /// Takes back a request you sent.
+  Future<void> cancelFriendRequest(FriendRequest request) =>
+      _requests.doc(request.id).delete();
 
   Future<void> removeFriend(String friendUid) async {
     final me = uid;
@@ -503,21 +637,95 @@ class Cloud {
     required SharedGala gala,
     required Friend friend,
     required String role,
+  }) => _writeFriendInvite(
+    galaId: gala.id,
+    galaName: gala.name,
+    friendUid: friend.uid,
+    friendName: friend.name,
+    role: role,
+  );
+
+  Future<void> _writeFriendInvite({
+    required String galaId,
+    required String galaName,
+    required String friendUid,
+    required String friendName,
+    required String role,
   }) async {
     final me = user!;
     final who = await _identity();
-    await _db.collection('invites').doc(_friendInviteId(gala.id, friend.uid)).set({
-      'galaId': gala.id,
-      'galaName': gala.name,
+    await _db.collection('invites').doc(_friendInviteId(galaId, friendUid)).set({
+      'galaId': galaId,
+      'galaName': galaName,
       'email': '',
-      'uid': friend.uid,
-      'inviteeName': friend.name,
+      'uid': friendUid,
+      'inviteeName': friendName,
       'role': role,
       'status': 'pending',
       'invitedBy': me.uid,
       'invitedByName': who.name,
       'createdAtMs': DateTime.now().millisecondsSinceEpoch,
     });
+  }
+
+  /// Keeps the group chat in step with the gala's guest list, so nobody has
+  /// to be added twice. Friends with the app who are on the guest list are
+  /// invited to the group (the group is started first if needed) and get the
+  /// invitation on their Galas tab. A friend taken off the guest list has
+  /// their pending invitation cancelled, or is removed from the group.
+  ///
+  /// People who joined by email, and anyone not on this phone's people list,
+  /// are never touched. Never throws, so it is safe to call after every save.
+  Future<void> syncGroupPeople(Gala gala, List<Participant> people) async {
+    final me = uid;
+    if (me == null || !ready) return;
+    try {
+      final onList = <String>{};
+      final offList = <String>{};
+      final names = <String, String>{};
+      for (final p in people) {
+        if (!p.hasApp || p.uid == me) continue;
+        names[p.uid] = p.name;
+        (gala.participantIds.contains(p.id) ? onList : offList).add(p.uid);
+      }
+
+      var snap = await _gala(gala.id).get();
+      if (snap.exists && snap.data()?['ownerId'] != me) return; // not mine
+      if (!snap.exists) {
+        if (onList.isEmpty) return; // nobody to chat with yet
+        await startGroup(gala);
+        snap = await _gala(gala.id).get();
+      }
+      final members = ((snap.data()?['memberIds'] as List?) ?? const [])
+          .cast<String>()
+          .toSet();
+      final invites = await invitesForGala(gala.id).first;
+      final invitedUids = {for (final i in invites) i.uid};
+
+      for (final friendUid in onList) {
+        // Anyone already in, already invited, or who passed is left alone.
+        if (members.contains(friendUid) || invitedUids.contains(friendUid)) {
+          continue;
+        }
+        await _writeFriendInvite(
+          galaId: gala.id,
+          galaName: gala.name,
+          friendUid: friendUid,
+          friendName: names[friendUid] ?? '',
+          role: 'member',
+        );
+      }
+      for (final friendUid in offList) {
+        if (members.contains(friendUid)) {
+          await removeMember(gala.id, friendUid);
+        }
+        for (final i in invites) {
+          if (i.uid == friendUid) await cancelInvite(i);
+        }
+      }
+    } catch (e) {
+      debugPrint('[Outly Cloud] group people sync failed: $e');
+    }
   }
 
   /// Invites the owner sent for this gala, including ones that were passed.
