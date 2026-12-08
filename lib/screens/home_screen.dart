@@ -14,6 +14,7 @@ import '../services/local_store.dart';
 import '../services/reminders.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
+import '../widgets/friend_requests.dart';
 import '../widgets/shared_section.dart';
 import '../widgets/theme_menu.dart';
 import 'gala_detail_page.dart';
@@ -293,18 +294,18 @@ class _HomeScreenState extends State<HomeScreen> {
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,
         onDestinationSelected: (index) => setState(() => tab = index),
-        destinations: const [
-          NavigationDestination(
+        destinations: [
+          const NavigationDestination(
             icon: Icon(Icons.event_outlined),
             selectedIcon: Icon(Icons.event),
             label: 'Galas',
           ),
-          NavigationDestination(
-            icon: Icon(Icons.people_outline),
-            selectedIcon: Icon(Icons.people),
+          const NavigationDestination(
+            icon: FriendRequestBadge(child: Icon(Icons.people_outline)),
+            selectedIcon: FriendRequestBadge(child: Icon(Icons.people)),
             label: 'People',
           ),
-          NavigationDestination(
+          const NavigationDestination(
             icon: Icon(Icons.account_circle_outlined),
             selectedIcon: Icon(Icons.account_circle),
             label: 'Profile',

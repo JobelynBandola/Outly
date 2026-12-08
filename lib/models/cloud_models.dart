@@ -111,6 +111,61 @@ class Friend {
   }
 }
 
+/// A friend request between two accounts. Stored at
+/// `friendRequests/{fromUid}_{toUid}` until the other person answers.
+class FriendRequest {
+  const FriendRequest({
+    required this.id,
+    required this.fromUid,
+    required this.toUid,
+    required this.fromName,
+    required this.fromColor,
+    required this.fromCode,
+    required this.toName,
+    required this.toColor,
+    this.status = 'pending',
+  });
+  final String id;
+  final String fromUid;
+  final String toUid;
+  final String fromName;
+  final int fromColor;
+  final String fromCode;
+  final String toName;
+  final int toColor;
+
+  /// pending, or declined. A declined request stays so the sender cannot
+  /// keep re-sending it; the sender is never told it was declined.
+  final String status;
+
+  bool get declined => status == 'declined';
+
+  factory FriendRequest.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
+    final d = doc.data() ?? const <String, dynamic>{};
+    return FriendRequest(
+      id: doc.id,
+      fromUid: d['fromUid'] as String? ?? '',
+      toUid: d['toUid'] as String? ?? '',
+      fromName: d['fromName'] as String? ?? 'Someone',
+      fromColor: (d['fromColor'] as num?)?.toInt() ?? avatarColors.first,
+      fromCode: d['fromCode'] as String? ?? '',
+      toName: d['toName'] as String? ?? 'Friend',
+      toColor: (d['toColor'] as num?)?.toInt() ?? avatarColors.first,
+      status: d['status'] as String? ?? 'pending',
+    );
+  }
+}
+
+/// What happened after typing a friend code.
+class FriendRequestOutcome {
+  const FriendRequestOutcome({required this.person, required this.nowFriends});
+  final Friend person;
+
+  /// True when they had already sent you a request, so it was accepted
+  /// straight away. False when a request was sent and is waiting.
+  final bool nowFriends;
+}
+
 class GroupMember {
   const GroupMember({
     required this.uid,

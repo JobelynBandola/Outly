@@ -12,6 +12,7 @@ import '../services/people.dart';
 import '../theme/app_theme.dart';
 import '../widgets/add_people_sheet.dart';
 import '../widgets/common.dart';
+import '../widgets/friend_requests.dart';
 import '../widgets/participant_dialog.dart';
 
 class ParticipantsPage extends StatefulWidget {
@@ -30,9 +31,6 @@ class ParticipantsPage extends StatefulWidget {
 }
 
 class _ParticipantsPageState extends State<ParticipantsPage> {
-  final codeInput = TextEditingController();
-  String? codeError;
-  bool addingFriend = false;
   StreamSubscription<dynamic>? authSub;
   StreamSubscription<List<Friend>>? friendSub;
 
@@ -47,7 +45,6 @@ class _ParticipantsPageState extends State<ParticipantsPage> {
   void dispose() {
     authSub?.cancel();
     friendSub?.cancel();
-    codeInput.dispose();
     super.dispose();
   }
 
@@ -85,9 +82,6 @@ class _ParticipantsPageState extends State<ParticipantsPage> {
     if (mounted) widget.onChanged();
   }
 
-  void say(String text) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
-
   Future<void> savePerson(Participant result) async {
     final list = [...widget.people];
     final index = list.indexWhere((person) => person.id == result.id);
@@ -117,28 +111,6 @@ class _ParticipantsPageState extends State<ParticipantsPage> {
     }
     await widget.store.saveParticipants(list);
     widget.onChanged();
-  }
-
-  Future<void> addFriend() async {
-    final text = codeInput.text.trim();
-    if (text.isEmpty) {
-      setState(() => codeError = 'Enter a friend code');
-      return;
-    }
-    setState(() {
-      addingFriend = true;
-      codeError = null;
-    });
-    try {
-      final friend = await Cloud.instance.addFriendByCode(text);
-      codeInput.clear();
-      await syncFriends([friend]);
-      if (mounted) say('${friend.name} is now your friend.');
-    } catch (e) {
-      codeError = Cloud.friendlyAuthError(e);
-    } finally {
-      if (mounted) setState(() => addingFriend = false);
-    }
   }
 
   Future<void> remove(Participant person) async {
@@ -204,7 +176,7 @@ class _ParticipantsPageState extends State<ParticipantsPage> {
         ),
         const SizedBox(height: 4),
         const HintText(
-          'Add friends with a friend code, or just type a name for anyone '
+          'Use Add people to send a friend request with a code, or just type a name for anyone '
           "who doesn't have the app.",
         ),
         const SizedBox(height: 18),
@@ -221,9 +193,8 @@ class _ParticipantsPageState extends State<ParticipantsPage> {
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      const FriendRequestsSection(),
                       const FriendCodeCard(),
-                      const SizedBox(height: 12),
-                      addFriendCard(),
                     ],
                   ),
           ),
@@ -300,48 +271,6 @@ class _ParticipantsPageState extends State<ParticipantsPage> {
       ],
     );
   }
-
-  Widget addFriendCard() => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Add a friend',
-            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: codeInput,
-                  textCapitalization: TextCapitalization.characters,
-                  autocorrect: false,
-                  decoration: InputDecoration(
-                    labelText: "Friend's code",
-                    hintText: 'ABC-123',
-                    errorText: codeError,
-                  ),
-                  onSubmitted: (_) => addFriend(),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: FilledButton(
-                  onPressed: addingFriend ? null : addFriend,
-                  child: const Text('Add'),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    ),
-  );
 }
 
 /// Shows your own friend code with copy and share buttons.
@@ -376,7 +305,9 @@ class FriendCodeCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 4),
-              HintText('Share it so friends can add you. They only see your name.'),
+              HintText(
+                'Share it so friends can send you a request. They only see your name.',
+              ),
               const SizedBox(height: 10),
               Row(
                 children: [
@@ -402,7 +333,7 @@ class FriendCodeCard extends StatelessWidget {
                             ShareParams(
                               text:
                                   'Add me on Outly! Open Outly, go to People, '
-                                  'and enter my friend code: $pretty',
+                                  'and send me a friend request with my code: $pretty',
                             ),
                           ),
                     icon: const Icon(Icons.ios_share, size: 18),

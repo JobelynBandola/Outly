@@ -10,7 +10,8 @@ import 'common.dart';
 import 'participant_dialog.dart';
 
 /// Ways to put someone on a guest list:
-///  * pick a friend (added with a friend code), or add one by code here
+///  * pick a friend, or send a friend request by code here (they can be
+///    picked once they accept)
 ///  * type a name for someone who does not have the app
 ///
 /// Returns the people to add. Friends come back as [Participant]s that carry
@@ -64,12 +65,19 @@ class _AddPeopleSheetState extends State<_AddPeopleSheet> {
       codeError = null;
     });
     try {
-      final friend = await Cloud.instance.addFriendByCode(text);
+      final outcome = await Cloud.instance.sendFriendRequest(text);
       code.clear();
-      picked.add(friend.uid);
+      if (outcome.nowFriends) picked.add(outcome.person.uid);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${friend.name} is now your friend.')),
+          SnackBar(
+            content: Text(
+              outcome.nowFriends
+                  ? '${outcome.person.name} is now your friend.'
+                  : 'Request sent to ${outcome.person.name}. You can add '
+                        'them once they accept.',
+            ),
+          ),
         );
       }
     } catch (e) {
@@ -117,13 +125,13 @@ class _AddPeopleSheetState extends State<_AddPeopleSheet> {
             ),
             const SizedBox(height: 18),
             const Text(
-              'Friends',
+              'Add friends with a friend code',
               style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
             ),
             const SizedBox(height: 8),
             if (!signedIn)
               const MessageCard(
-                'Sign in on the Profile tab to add friends with a friend code.',
+                'Sign in on the Profile tab to send friend requests with a friend code.',
               )
             else ...[
               Row(
@@ -147,7 +155,7 @@ class _AddPeopleSheetState extends State<_AddPeopleSheet> {
                     padding: const EdgeInsets.only(top: 6),
                     child: FilledButton(
                       onPressed: adding ? null : addByCode,
-                      child: const Text('Add friend'),
+                      child: const Text('Send request'),
                     ),
                   ),
                 ],
@@ -160,7 +168,9 @@ class _AddPeopleSheetState extends State<_AddPeopleSheet> {
                   if (friends.isEmpty) {
                     return const Padding(
                       padding: EdgeInsets.symmetric(vertical: 8),
-                      child: HintText('No friends yet. Ask for their friend code.'),
+                      child: HintText(
+                        'No friends yet. Send a request with their friend code.',
+                      ),
                     );
                   }
                   return Column(

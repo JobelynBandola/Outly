@@ -282,9 +282,42 @@ class Cloud {
     });
   }
 
-  /// Adds the person who owns [rawCode] as a friend, on both sides.
+  // ----------------------------------------------------- friend requests
+
+  CollectionReference<Map<String, dynamic>> get _requests =>
+      _db.collection('friendRequests');
+
+  String _requestId(String fromUid, String toUid) => '${fromUid}_$toUid';
+
+  /// Requests other people sent you that you have not answered yet.
+  Stream<List<FriendRequest>> incomingFriendRequests() {
+    final me = uid;
+    if (me == null) return Stream.value(const []);
+    return _requests.where('toUid', isEqualTo: me).snapshots().map(
+      (snap) => snap.docs
+          .map(FriendRequest.fromDoc)
+          .where((r) => !r.declined)
+          .toList(),
+    );
+  }
+
+  /// Requests you sent. A declined one still shows as waiting, so nobody is
+  /// told that someone turned them down.
+  Stream<List<FriendRequest>> outgoingFriendRequests() {
+    final me = uid;
+    if (me == null) return Stream.value(const []);
+    return _requests
+        .where('fromUid', isEqualTo: me)
+        .snapshots()
+        .map((snap) => snap.docs.map(FriendRequest.fromDoc).toList());
+  }
+
+  /// Sends a friend request to the person who owns [rawCode]. Nothing is
+  /// added to either friends list until they accept.
+  ///
+  /// If they already sent you a request, that one is accepted instead.
   /// Throws a [FriendCodeException] with a message that is safe to show.
-  Future<Friend> addFriendByCode(String rawCode) async {
+  Future<FriendRequestOutcome> sendFriendRequest(String rawCode) async {
     final me = user;
     if (me == null) throw const FriendCodeException('Sign in first.');
     final code = normalizeFriendCode(rawCode);
@@ -293,43 +326,92 @@ class Cloud {
     }
     final found = await _db.collection('friendCodes').doc(code).get();
     final data = found.data();
-    if (!found.exists || data == null) {
-      throw const FriendCodeException('No one has that friend code.');
-    }
-    final friendUid = data['uid'] as String? ?? '';
-    if (friendUid.isEmpty) {
+    final friendUid = (data?['uid'] as String?) ?? '';
+    if (!found.exists || data == null || friendUid.isEmpty) {
       throw const FriendCodeException('No one has that friend code.');
     }
     if (friendUid == me.uid) {
       throw const FriendCodeException('That is your own friend code.');
     }
-    final mine = await _identity();
-    final myCode = (await _db.collection('users').doc(me.uid).get())
-            .data()?['friendCode'] as String? ??
-        '';
     final friendName = data['name'] as String? ?? 'Friend';
     final friendColor = (data['color'] as num?)?.toInt() ?? avatarColors.first;
-    final batch = _db.batch();
-    batch.set(_friends(me.uid).doc(friendUid), {
-      'name': friendName,
-      'color': friendColor,
-      'code': code,
-      'addedAtMs': DateTime.now().millisecondsSinceEpoch,
-    });
-    batch.set(_friends(friendUid).doc(me.uid), {
-      'name': mine.name,
-      'color': mine.color,
-      'code': myCode,
-      'addedAtMs': DateTime.now().millisecondsSinceEpoch,
-    });
-    await batch.commit();
-    return Friend(
+    final person = Friend(
       uid: friendUid,
       name: friendName,
       colorValue: friendColor,
       code: code,
     );
+
+    if ((await _friends(me.uid).doc(friendUid).get()).exists) {
+      throw FriendCodeException('You are already friends with $friendName.');
+    }
+
+    // They already asked you: say yes instead of sending a second request.
+    final theirs = await _requests.doc(_requestId(friendUid, me.uid)).get();
+    if (theirs.exists && !FriendRequest.fromDoc(theirs).declined) {
+      await acceptFriendRequest(FriendRequest.fromDoc(theirs));
+      return FriendRequestOutcome(person: person, nowFriends: true);
+    }
+
+    final mine = _requests.doc(_requestId(me.uid, friendUid));
+    if ((await mine.get()).exists) {
+      throw FriendCodeException('You already sent $friendName a request.');
+    }
+    final who = await _identity();
+    final myCode = (await _db.collection('users').doc(me.uid).get())
+            .data()?['friendCode'] as String? ??
+        '';
+    await mine.set({
+      'fromUid': me.uid,
+      'toUid': friendUid,
+      'fromName': who.name,
+      'fromColor': who.color,
+      'fromCode': myCode,
+      'toName': friendName,
+      'toColor': friendColor,
+      'status': 'pending',
+      'createdAtMs': DateTime.now().millisecondsSinceEpoch,
+    });
+    return FriendRequestOutcome(person: person, nowFriends: false);
   }
+
+  /// Accepts a request sent to you: both of you become friends.
+  Future<void> acceptFriendRequest(FriendRequest request) async {
+    final me = user;
+    if (me == null) throw const FriendCodeException('Sign in first.');
+    final who = await _identity();
+    final myCode = (await _db.collection('users').doc(me.uid).get())
+            .data()?['friendCode'] as String? ??
+        '';
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final batch = _db.batch();
+    batch.set(_friends(me.uid).doc(request.fromUid), {
+      'name': request.fromName,
+      'color': request.fromColor,
+      'code': request.fromCode,
+      'addedAtMs': now,
+    });
+    batch.set(_friends(request.fromUid).doc(me.uid), {
+      'name': who.name,
+      'color': who.color,
+      'code': myCode,
+      'addedAtMs': now,
+    });
+    batch.delete(_requests.doc(request.id));
+    // If you had also asked them at the same moment, clear that one too.
+    final crossed = _requests.doc(_requestId(me.uid, request.fromUid));
+    if ((await crossed.get()).exists) batch.delete(crossed);
+    await batch.commit();
+  }
+
+  /// Says no. The request is kept (hidden from you) so the sender cannot
+  /// keep sending it, and the sender is not told.
+  Future<void> declineFriendRequest(FriendRequest request) =>
+      _requests.doc(request.id).update({'status': 'declined'});
+
+  /// Takes back a request you sent.
+  Future<void> cancelFriendRequest(FriendRequest request) =>
+      _requests.doc(request.id).delete();
 
   Future<void> removeFriend(String friendUid) async {
     final me = uid;
