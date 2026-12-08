@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import '../firebase_options.dart';
 import '../models/cloud_models.dart';
 import '../models/gala.dart';
+import '../models/participant.dart';
 
 /// A friend-code problem with a message that can be shown to the person.
 class FriendCodeException implements Exception {
@@ -636,21 +637,95 @@ class Cloud {
     required SharedGala gala,
     required Friend friend,
     required String role,
+  }) => _writeFriendInvite(
+    galaId: gala.id,
+    galaName: gala.name,
+    friendUid: friend.uid,
+    friendName: friend.name,
+    role: role,
+  );
+
+  Future<void> _writeFriendInvite({
+    required String galaId,
+    required String galaName,
+    required String friendUid,
+    required String friendName,
+    required String role,
   }) async {
     final me = user!;
     final who = await _identity();
-    await _db.collection('invites').doc(_friendInviteId(gala.id, friend.uid)).set({
-      'galaId': gala.id,
-      'galaName': gala.name,
+    await _db.collection('invites').doc(_friendInviteId(galaId, friendUid)).set({
+      'galaId': galaId,
+      'galaName': galaName,
       'email': '',
-      'uid': friend.uid,
-      'inviteeName': friend.name,
+      'uid': friendUid,
+      'inviteeName': friendName,
       'role': role,
       'status': 'pending',
       'invitedBy': me.uid,
       'invitedByName': who.name,
       'createdAtMs': DateTime.now().millisecondsSinceEpoch,
     });
+  }
+
+  /// Keeps the group chat in step with the gala's guest list, so nobody has
+  /// to be added twice. Friends with the app who are on the guest list are
+  /// invited to the group (the group is started first if needed) and get the
+  /// invitation on their Galas tab. A friend taken off the guest list has
+  /// their pending invitation cancelled, or is removed from the group.
+  ///
+  /// People who joined by email, and anyone not on this phone's people list,
+  /// are never touched. Never throws, so it is safe to call after every save.
+  Future<void> syncGroupPeople(Gala gala, List<Participant> people) async {
+    final me = uid;
+    if (me == null || !ready) return;
+    try {
+      final onList = <String>{};
+      final offList = <String>{};
+      final names = <String, String>{};
+      for (final p in people) {
+        if (!p.hasApp || p.uid == me) continue;
+        names[p.uid] = p.name;
+        (gala.participantIds.contains(p.id) ? onList : offList).add(p.uid);
+      }
+
+      var snap = await _gala(gala.id).get();
+      if (snap.exists && snap.data()?['ownerId'] != me) return; // not mine
+      if (!snap.exists) {
+        if (onList.isEmpty) return; // nobody to chat with yet
+        await startGroup(gala);
+        snap = await _gala(gala.id).get();
+      }
+      final members = ((snap.data()?['memberIds'] as List?) ?? const [])
+          .cast<String>()
+          .toSet();
+      final invites = await invitesForGala(gala.id).first;
+      final invitedUids = {for (final i in invites) i.uid};
+
+      for (final friendUid in onList) {
+        // Anyone already in, already invited, or who passed is left alone.
+        if (members.contains(friendUid) || invitedUids.contains(friendUid)) {
+          continue;
+        }
+        await _writeFriendInvite(
+          galaId: gala.id,
+          galaName: gala.name,
+          friendUid: friendUid,
+          friendName: names[friendUid] ?? '',
+          role: 'member',
+        );
+      }
+      for (final friendUid in offList) {
+        if (members.contains(friendUid)) {
+          await removeMember(gala.id, friendUid);
+        }
+        for (final i in invites) {
+          if (i.uid == friendUid) await cancelInvite(i);
+        }
+      }
+    } catch (e) {
+      debugPrint('[Outly Cloud] group people sync failed: $e');
+    }
   }
 
   /// Invites the owner sent for this gala, including ones that were passed.

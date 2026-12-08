@@ -1,8 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../models/cloud_models.dart';
 import '../models/participant.dart';
@@ -188,15 +186,9 @@ class _ParticipantsPageState extends State<ParticipantsPage> {
             initialData: cloud.user,
             builder: (context, snap) => snap.data == null
                 ? const MessageCard(
-                    'Sign in on the Profile tab to get your friend code and add friends.',
+                    'Sign in on the Profile tab to add friends.',
                   )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const FriendRequestsSection(),
-                      const FriendCodeCard(),
-                    ],
-                  ),
+                : const FriendRequestsSection(),
           ),
         const SizedBox(height: 12),
         Card(
@@ -271,80 +263,4 @@ class _ParticipantsPageState extends State<ParticipantsPage> {
       ],
     );
   }
-}
-
-/// Shows your own friend code with copy and share buttons.
-class FriendCodeCard extends StatelessWidget {
-  const FriendCodeCard({super.key});
-
-  @override
-  Widget build(BuildContext context) => StreamBuilder<UserProfile?>(
-    stream: Cloud.instance.profileStream(),
-    builder: (context, snap) {
-      final code = snap.data?.friendCode ?? '';
-      final pretty = prettyFriendCode(code);
-      return Card(
-        color: context.soft,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Your friend code',
-                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                code.isEmpty ? 'Creating your code…' : pretty,
-                style: TextStyle(
-                  fontSize: 28,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 3,
-                  color: context.brandColor,
-                ),
-              ),
-              const SizedBox(height: 4),
-              HintText(
-                'Share it so friends can send you a request. They only see your name.',
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: code.isEmpty
-                        ? null
-                        : () async {
-                            await Clipboard.setData(ClipboardData(text: pretty));
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('Friend code copied.')),
-                              );
-                            }
-                          },
-                    icon: const Icon(Icons.copy, size: 18),
-                    label: const Text('Copy'),
-                  ),
-                  const SizedBox(width: 8),
-                  OutlinedButton.icon(
-                    onPressed: code.isEmpty
-                        ? null
-                        : () => SharePlus.instance.share(
-                            ShareParams(
-                              text:
-                                  'Add me on Outly! Open Outly, go to People, '
-                                  'and send me a friend request with my code: $pretty',
-                            ),
-                          ),
-                    icon: const Icon(Icons.ios_share, size: 18),
-                    label: const Text('Share'),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      );
-    },
-  );
 }

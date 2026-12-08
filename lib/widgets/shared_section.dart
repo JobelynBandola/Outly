@@ -1,24 +1,16 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
-import '../core/format.dart';
 import '../models/cloud_models.dart';
 import '../services/cloud.dart';
 import '../theme/app_theme.dart';
 import 'common.dart';
 
-/// Galas other people shared with you, plus a banner when you have pending
-/// invitations. Shows nothing when signed out.
+/// Pending gala invitations (answer them right here). Galas other people
+/// shared with you are listed in the "Shared with you" tab on the home screen.
+/// Shows nothing when signed out.
 class SharedSection extends StatelessWidget {
-  const SharedSection({
-    super.key,
-    required this.groups,
-    required this.onOpen,
-    required this.onOpenProfile,
-  });
-  final List<SharedGala> groups;
-  final void Function(SharedGala) onOpen;
-  final VoidCallback onOpenProfile;
+  const SharedSection({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -30,84 +22,108 @@ class SharedSection extends StatelessWidget {
       builder: (context, snap) {
         final user = snap.data;
         if (user == null) return const SizedBox.shrink();
-        final shared = [
-          for (final g in groups)
-            if (g.ownerId != user.uid) g,
-        ];
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _InviteBanner(
-              key: ValueKey('${user.uid}-${user.emailVerified}'),
-              onTap: onOpenProfile,
-            ),
-            if (shared.isNotEmpty) ...[
-              const SizedBox(height: 22),
-              const Text(
-                'Shared with you',
-                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: -0.4),
-              ),
-              const SizedBox(height: 12),
-              for (final g in shared)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Card(
-                    child: ListTile(
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                      leading: Icon(Icons.groups_2_outlined, color: context.brandColor),
-                      title: Text(
-                        g.name,
-                        style: const TextStyle(fontWeight: FontWeight.w800),
-                      ),
-                      subtitle: Text(
-                        '${shortDateRange(g.toGala().date, g.toGala().endDate)}'
-                        ' · ${rsvpLabels[g.rsvpOf(user.uid)] ?? ''}'
-                        ' · ${roleLabels[g.roleOf(user.uid)] ?? ''}',
-                      ),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => onOpen(g),
-                    ),
-                  ),
-                ),
-            ],
-          ],
-        );
+        // Invitations sent to a friend account arrive without email
+        // verification; ones sent by email still need a verified email.
+        return _Invitations(key: ValueKey('${user.uid}-${user.emailVerified}'));
       },
     );
   }
 }
 
-class _InviteBanner extends StatefulWidget {
-  const _InviteBanner({super.key, required this.onTap});
-  final VoidCallback onTap;
+class _Invitations extends StatefulWidget {
+  const _Invitations({super.key});
   @override
-  State<_InviteBanner> createState() => _InviteBannerState();
+  State<_Invitations> createState() => _InvitationsState();
 }
 
-class _InviteBannerState extends State<_InviteBanner> {
+class _InvitationsState extends State<_Invitations> {
   // Created once so rebuilds do not re-subscribe to Firestore.
   late final Stream<List<GroupInvite>> invites = Cloud.instance.myInvites();
+
+  /// [rsvp] is going, deciding or pass.
+  Future<void> answer(GroupInvite invite, String rsvp) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      if (rsvp == 'pass') {
+        await Cloud.instance.declineInvite(invite);
+        messenger.showSnackBar(
+          SnackBar(content: Text('You passed on "${invite.galaName}".')),
+        );
+      } else {
+        await Cloud.instance.acceptInvite(invite, rsvp: rsvp);
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              rsvp == 'going'
+                  ? 'You are going to "${invite.galaName}". Find it in the Shared with you tab.'
+                  : 'Marked as deciding for "${invite.galaName}". You can change it any time.',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(Cloud.friendlyAuthError(e))));
+    }
+  }
 
   @override
   Widget build(BuildContext context) => StreamBuilder<List<GroupInvite>>(
     stream: invites,
     builder: (context, snap) {
-      final count = snap.data?.length ?? 0;
-      if (count == 0) return const SizedBox.shrink();
+      final list = snap.data ?? const <GroupInvite>[];
+      if (list.isEmpty) return const SizedBox.shrink();
       return Padding(
-        padding: const EdgeInsets.only(top: 14),
-        child: Card(
-          color: context.soft,
-          child: ListTile(
-            leading: Icon(Icons.mail_outline, color: context.brandColor),
-            title: Text(
-              count == 1 ? 'You have 1 invitation' : 'You have $count invitations',
-              style: const TextStyle(fontWeight: FontWeight.w800),
+        padding: const EdgeInsets.only(top: 22),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Invitations',
+              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: -0.4),
             ),
-            subtitle: const Text('Tap to view'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: widget.onTap,
-          ),
+            const SizedBox(height: 12),
+            for (final invite in list)
+              Card(
+                color: context.soft,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        invite.galaName,
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${invite.invitedByName.isEmpty ? 'Someone' : invite.invitedByName} '
+                        'invited you · ${roleLabels[invite.role] ?? invite.role}',
+                        style: TextStyle(color: context.muted, fontSize: 13),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          FilledButton(
+                            onPressed: () => answer(invite, 'going'),
+                            child: const Text("I'm going"),
+                          ),
+                          FilledButton.tonal(
+                            onPressed: () => answer(invite, 'deciding'),
+                            child: const Text('Deciding'),
+                          ),
+                          TextButton(
+                            onPressed: () => answer(invite, 'pass'),
+                            child: const Text('Pass'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
         ),
       );
     },
