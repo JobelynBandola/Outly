@@ -87,6 +87,51 @@ class Cloud {
     }
   }
 
+  /// Signs in (or creates the account) with Google. Firebase runs the Google
+  /// sign-in page itself, so no extra package is needed. Returns false when
+  /// the person closed the Google page without choosing an account.
+  Future<bool> signInWithGoogle() async {
+    final provider = GoogleAuthProvider()
+      ..addScope('email')
+      ..setCustomParameters({'prompt': 'select_account'});
+    final UserCredential cred;
+    try {
+      cred = await _auth.signInWithProvider(provider);
+    } on FirebaseAuthException catch (e) {
+      if (const [
+        'canceled',
+        'cancelled',
+        'web-context-canceled',
+        'web-context-cancelled',
+        'popup-closed-by-user',
+      ].contains(e.code)) {
+        return false;
+      }
+      rethrow;
+    }
+    final user = cred.user;
+    if (user == null) return false;
+    final email = (user.email ?? '').trim().toLowerCase();
+    var name = (user.displayName ?? '').trim();
+    if (name.isEmpty) name = email.split('@').first;
+    // First time here: set up the same profile an email sign-up creates.
+    final ref = _db.collection('users').doc(user.uid);
+    if (!(await ref.get()).exists) {
+      await ref.set({
+        'displayName': name,
+        'email': email,
+        'bio': '',
+        'color': avatarColors.first,
+      });
+    }
+    try {
+      await ensureFriendCode();
+    } catch (e) {
+      debugPrint('[Outly Cloud] friend code failed: $e');
+    }
+    return true;
+  }
+
   Future<void> signIn(String email, String password) =>
       _auth.signInWithEmailAndPassword(email: email.trim(), password: password);
 
@@ -115,6 +160,12 @@ class Cloud {
         'wrong-password' ||
         'invalid-credential' => 'Wrong email or password.',
         'email-already-in-use' => 'An account with that email already exists.',
+        'account-exists-with-different-credential' =>
+          'An account with that email already exists. Sign in with your '
+              'password instead.',
+        'operation-not-allowed' =>
+          'Google sign-in is not turned on yet. Enable it in the Firebase '
+              'console under Authentication.',
         'weak-password' => 'Choose a password with at least 6 characters.',
         'network-request-failed' => 'No connection. Check your internet.',
         'too-many-requests' => 'Too many attempts. Try again in a moment.',
