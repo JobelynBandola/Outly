@@ -6,7 +6,6 @@ import '../services/cloud.dart';
 import '../theme/app_theme.dart';
 import '../widgets/auth_form.dart';
 import '../widgets/common.dart';
-import 'participants_page.dart' show FriendCodeCard;
 
 /// Profile tab: sign in, edit your profile, answer invitations.
 class ProfilePage extends StatelessWidget {
@@ -134,8 +133,6 @@ class _SignedIn extends StatelessWidget {
             );
           },
         ),
-        const SizedBox(height: 12),
-        const FriendCodeCard(),
         const SizedBox(height: 12),
         if (!user.emailVerified) const _VerifyCard(),
         // Invitations sent to a friend account arrive without email
