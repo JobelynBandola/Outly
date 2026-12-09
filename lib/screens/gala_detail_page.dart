@@ -37,6 +37,7 @@ class GalaDetailPage extends StatefulWidget {
     required this.api,
     required this.onSave,
     this.readOnly = false,
+    this.shared = false,
   });
   final Gala gala;
   final List<Participant> people;
@@ -45,6 +46,9 @@ class GalaDetailPage extends StatefulWidget {
 
   /// True for galas shared with you where you may not change the plan.
   final bool readOnly;
+
+  /// True for a gala someone else hosts, so you are not its host.
+  final bool shared;
   @override
   State<GalaDetailPage> createState() => _GalaDetailPageState();
 }
@@ -60,6 +64,9 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
     super.initState();
     gala = widget.gala;
     refreshWeather();
+    loadMyName().then((_) {
+      if (mounted) setState(() {});
+    });
   }
 
   void message(String text) =>
@@ -194,9 +201,12 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
 
   @override
   Widget build(BuildContext context) {
-    final invited = widget.people
-        .where((person) => gala.participantIds.contains(person.id))
-        .toList();
+    final invited = [
+      // Shared galas only list their own members, so you are added on your
+      // own galas.
+      if (!widget.shared) selfParticipant(),
+      ...widget.people.where((person) => gala.participantIds.contains(person.id)),
+    ];
     return Scaffold(
       appBar: AppBar(
         title: Text(gala.name, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -259,6 +269,7 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
                     weatherText: liveWeather?.summary ?? gala.weather,
                     weatherCode: liveWeather?.code ?? gala.weatherCode,
                     background: gala.planColor,
+                    status: gala.status,
                   ),
                 ),
               ),
@@ -322,7 +333,7 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
 
   String nameOf(String id) {
     // Older galas may still reference the host.
-    if (id == hostId) return 'Host';
+    if (id == hostId) return myName;
     for (final person in widget.people) {
       if (person.id == id) return person.name.isEmpty ? 'Unnamed' : person.name;
     }
@@ -335,7 +346,7 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
     List<Participant> invited, [
     Expense? existing,
   ]) async {
-    if (invited.isEmpty) {
+    if (invited.length < 2) {
       message('Add participants first. Expenses are split between participants.');
       return;
     }
@@ -852,13 +863,16 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
 
   List<Widget> participantWidgets(List<Participant> invited) {
     if (invited.isEmpty) {
-      return const [
-        MessageCard(
-          'No participants yet. Tap the pencil to add friends or type a name.',
-        ),
-      ];
+      return const [MessageCard('No participants yet.')];
     }
     return [
+      if (invited.length < 2 && !widget.shared)
+        const Padding(
+          padding: EdgeInsets.only(bottom: 10),
+          child: HintText(
+            'Just you so far. Tap the pencil to add friends or type a name.',
+          ),
+        ),
       Card(
         child: Column(
           children: invited.map((person) {
@@ -875,11 +889,13 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
               ),
               title: Text(person.name.isEmpty ? 'Unnamed' : person.name),
               subtitle: Text(
-                person.hasApp
+                person.id == hostId
+                    ? 'You · host'
+                    : person.hasApp
                     ? 'Friend on Outly'
-                    : (person.email.isEmpty ? 'No app' : person.email),
+                    : (person.email.isEmpty ? 'Not on Outly' : person.email),
               ),
-              trailing: widget.readOnly
+              trailing: widget.readOnly || person.id == hostId
                   ? null
                   : IconButton(
                       tooltip: 'Remove from this gala',

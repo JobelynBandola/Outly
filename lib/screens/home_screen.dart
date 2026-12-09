@@ -11,6 +11,7 @@ import '../models/participant.dart';
 import '../models/weather_info.dart';
 import '../services/api_service.dart';
 import '../services/cloud.dart';
+import '../services/people.dart';
 import '../services/local_store.dart';
 import '../services/reminders.dart';
 import '../theme/app_theme.dart';
@@ -87,6 +88,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> load() async {
     galas = await store.galas();
     people = await store.participants();
+    await loadMyName();
     if (mounted) setState(() => loading = false);
     applyRemoteEdits();
   }
@@ -131,6 +133,7 @@ class _HomeScreenState extends State<HomeScreen> {
           people: <Participant>[],
           api: api,
           readOnly: !canEdit,
+          shared: true,
           onSave: (updated) async {
             if (!canEdit) return false;
             await Cloud.instance.syncGala(updated);
@@ -145,7 +148,17 @@ class _HomeScreenState extends State<HomeScreen> {
   /// list are in the group chat too.
   Future<void> syncToCloud(Gala gala) async {
     await Cloud.instance.syncGala(gala);
-    await Cloud.instance.syncGroupPeople(gala, await store.participants());
+    final sent = await Cloud.instance.syncGroupPeople(
+      gala,
+      await store.participants(),
+    );
+    if (sent > 0 && mounted) {
+      message(
+        sent == 1
+            ? 'Invite sent to 1 person.'
+            : 'Invites sent to $sent people.',
+      );
+    }
   }
 
   /// Returns false if the gala couldn't be saved (e.g. date clash).
@@ -246,8 +259,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   bool _isUpcoming(Gala gala) =>
       daysUntil(gala.lastDay) >= 0 &&
-      gala.status != 'Cancelled' &&
-      gala.status != 'Completed';
+      gala.status != 'Done';
 
   @override
   Widget build(BuildContext context) {
@@ -376,7 +388,7 @@ class _HomeScreenState extends State<HomeScreen> {
     ];
     final totalGuests = galas.fold<int>(
       0,
-      (total, gala) => total + gala.participantIds.length,
+      (total, gala) => total + gala.participantIds.length + 1,
     );
     return RefreshIndicator(
       onRefresh: load,
@@ -699,8 +711,8 @@ class _HomeScreenState extends State<HomeScreen> {
               heroLine(
                 Icons.people_outline,
                 guests == 0
-                    ? 'No participants yet'
-                    : '$guests participant${guests == 1 ? '' : 's'}',
+                    ? 'Just you so far'
+                    : '${guests + 1} participants',
               ),
             ],
           ),
@@ -920,7 +932,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         children: [
                           if (shared == null)
                             pill(
-                              '${gala.participantIds.length} participant${gala.participantIds.length == 1 ? '' : 's'}',
+                              '${gala.participantIds.length + 1} participant${gala.participantIds.length == 0 ? '' : 's'}',
                               color: context.muted,
                               icon: Icons.people_outline,
                             )

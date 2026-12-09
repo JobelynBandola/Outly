@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../core/constants.dart';
 import '../core/schedule.dart';
 import 'expense.dart';
 import 'location.dart';
@@ -15,7 +16,7 @@ class Gala {
     this.locations = const [],
     this.latitude = 0,
     this.longitude = 0,
-    this.status = 'Planned',
+    this.status = 'Planning',
     this.plan = '',
     this.tags = const [],
     this.weather = '',
@@ -190,7 +191,7 @@ class Gala {
           .toList(),
       latitude: (json['latitude'] as num?)?.toDouble() ?? 0,
       longitude: (json['longitude'] as num?)?.toDouble() ?? 0,
-      status: json['status'] as String? ?? 'Planned',
+      status: normalizeStatus(json['status'] as String?),
       plan: json['plan'] as String? ?? '',
       tags: tags,
       weather: json['weather'] as String? ?? '',

@@ -116,7 +116,7 @@ class _AddPeopleSheetState extends State<_AddPeopleSheet> {
             OutlinedButton.icon(
               onPressed: addByName,
               icon: const Icon(Icons.edit_outlined),
-              label: const Text("Type a name (no app needed)"),
+              label: const Text("Type a name (not on Outly)"),
             ),
             const SizedBox(height: 18),
             const Text(

@@ -674,25 +674,44 @@ class Cloud {
   /// invitation on their Galas tab. A friend taken off the guest list has
   /// their pending invitation cancelled, or is removed from the group.
   ///
-  /// People who joined by email, and anyone not on this phone's people list,
-  /// are never touched. Never throws, so it is safe to call after every save.
-  Future<void> syncGroupPeople(Gala gala, List<Participant> people) async {
+  /// People typed in with an email address are invited by that address.
+  /// Anyone not on this phone's people list is never touched. Returns how
+  /// many new invitations went out. Never throws, so it is safe to call
+  /// after every save.
+  Future<int> syncGroupPeople(Gala gala, List<Participant> people) async {
     final me = uid;
-    if (me == null || !ready) return;
+    if (me == null || !ready) return 0;
+    var sent = 0;
     try {
+      final myEmail = (user?.email ?? '').trim().toLowerCase();
       final onList = <String>{};
       final offList = <String>{};
       final names = <String, String>{};
+      // People typed in with an email address are invited by email, so they
+      // see the invitation as soon as they sign in with that address.
+      final emailOn = <String, String>{};
+      final emailOff = <String>{};
       for (final p in people) {
-        if (!p.hasApp || p.uid == me) continue;
+        final onGala = gala.participantIds.contains(p.id);
+        if (!p.hasApp) {
+          final email = p.email.trim().toLowerCase();
+          if (email.isEmpty || email == myEmail) continue;
+          if (onGala) {
+            emailOn[email] = p.name;
+          } else {
+            emailOff.add(email);
+          }
+          continue;
+        }
+        if (p.uid == me) continue;
         names[p.uid] = p.name;
-        (gala.participantIds.contains(p.id) ? onList : offList).add(p.uid);
+        (onGala ? onList : offList).add(p.uid);
       }
 
       var snap = await _gala(gala.id).get();
-      if (snap.exists && snap.data()?['ownerId'] != me) return; // not mine
+      if (snap.exists && snap.data()?['ownerId'] != me) return 0; // not mine
       if (!snap.exists) {
-        if (onList.isEmpty) return; // nobody to chat with yet
+        if (onList.isEmpty && emailOn.isEmpty) return 0; // nobody to invite yet
         await startGroup(gala);
         snap = await _gala(gala.id).get();
       }
@@ -701,6 +720,9 @@ class Cloud {
           .toSet();
       final invites = await invitesForGala(gala.id).first;
       final invitedUids = {for (final i in invites) i.uid};
+      final invitedEmails = {
+        for (final i in invites) i.email.trim().toLowerCase(),
+      };
 
       for (final friendUid in onList) {
         // Anyone already in, already invited, or who passed is left alone.
@@ -714,6 +736,24 @@ class Cloud {
           friendName: names[friendUid] ?? '',
           role: 'member',
         );
+        sent++;
+      }
+      for (final entry in emailOn.entries) {
+        if (invitedEmails.contains(entry.key)) continue;
+        final who = await _identity();
+        await _db.collection('invites').doc(_inviteId(gala.id, entry.key)).set({
+          'galaId': gala.id,
+          'galaName': gala.name,
+          'email': entry.key,
+          'uid': '',
+          'inviteeName': entry.value,
+          'role': 'member',
+          'status': 'pending',
+          'invitedBy': me,
+          'invitedByName': who.name,
+          'createdAtMs': DateTime.now().millisecondsSinceEpoch,
+        });
+        sent++;
       }
       for (final friendUid in offList) {
         if (members.contains(friendUid)) {
@@ -723,9 +763,17 @@ class Cloud {
           if (i.uid == friendUid) await cancelInvite(i);
         }
       }
+      for (final email in emailOff) {
+        for (final i in invites) {
+          if (i.email.trim().toLowerCase() == email && !i.declined) {
+            await cancelInvite(i);
+          }
+        }
+      }
     } catch (e) {
       debugPrint('[Outly Cloud] group people sync failed: $e');
     }
+    return sent;
   }
 
   /// Invites the owner sent for this gala, including ones that were passed.

@@ -246,7 +246,7 @@ class _GalaCalendarPageState extends State<GalaCalendarPage> {
                         shape: BoxShape.circle,
                         color: isSelected
                             ? context.onBrand
-                            : item.gala.status == 'Cancelled'
+                            : item.gala.status == 'Done'
                             ? context.muted
                             : context.brandColor,
                       ),

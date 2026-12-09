@@ -94,9 +94,8 @@ Widget pill(
 Widget statusPill(String status) => Builder(
   builder: (context) {
     final color = switch (status) {
-      'Confirmed' => context.brandColor,
-      'Completed' => context.muted,
-      'Cancelled' => const Color(0xFFE05545),
+      'Upcoming' => context.brandColor,
+      'Done' => context.muted,
       _ => const Color(0xFFD98A00),
     };
     return pill(status, color: color);

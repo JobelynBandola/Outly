@@ -44,7 +44,7 @@ class _GalaEditorState extends State<GalaEditor> {
 
   /// Last day of a multi-day outing, or null for a single day.
   DateTime? endDate;
-  String status = 'Planned';
+  String status = 'Planning';
   double lat = 0, lon = 0;
   List<LocationSuggestion> suggestions = [];
   final locations = <GalaLocation>[];
@@ -78,7 +78,7 @@ class _GalaEditorState extends State<GalaEditor> {
     tagInput = TextEditingController();
     date = gala?.date ?? DateTime.now().add(const Duration(days: 1));
     endDate = gala?.endDate;
-    status = gala?.status ?? 'Planned';
+    status = gala?.status ?? 'Planning';
     lat = gala?.latitude ?? 0;
     lon = gala?.longitude ?? 0;
     weatherText = gala?.weather ?? '';
@@ -108,6 +108,9 @@ class _GalaEditorState extends State<GalaEditor> {
     tags.addAll(gala?.tags ?? const []);
     selected.addAll(gala?.participantIds ?? []);
     peopleList = [...widget.people];
+    loadMyName().then((_) {
+      if (mounted) setState(() {});
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) loadWeather();
     });
@@ -195,6 +198,7 @@ class _GalaEditorState extends State<GalaEditor> {
 
   /// Names of the participants ticked in the participant list, for the plan image.
   List<String> get guestNames => [
+    myName,
     for (final person in peopleList)
       if (selected.contains(person.id) && person.name.trim().isNotEmpty)
         person.name.trim(),
@@ -1047,6 +1051,13 @@ class _GalaEditorState extends State<GalaEditor> {
               ],
             ),
             const SizedBox(height: 6),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: true,
+              onChanged: null,
+              title: Text('$myName (you)'),
+              subtitle: const Text('Host'),
+            ),
             for (final person in peopleList)
               Dismissible(
                 key: ValueKey('person-${person.id}'),
@@ -1060,7 +1071,7 @@ class _GalaEditorState extends State<GalaEditor> {
                   title: Text(person.name.isEmpty ? 'Unnamed' : person.name),
                   subtitle: person.hasApp
                       ? const Text('Friend on Outly')
-                      : (person.email.isEmpty ? const Text('No app') : Text(person.email)),
+                      : (person.email.isEmpty ? const Text('Not on Outly') : Text(person.email)),
                   onChanged: (value) => setState(
                     () => value == true
                         ? selected.add(person.id)
@@ -1085,6 +1096,7 @@ class _GalaEditorState extends State<GalaEditor> {
                   weatherText: weatherText,
                   weatherCode: weatherCode,
                   background: planColor,
+                  status: status,
                 ),
               ),
             ),

@@ -257,7 +257,7 @@ class _ParticipantsPageState extends State<ParticipantsPage> {
                 subtitle: Text(
                   person.hasApp
                       ? 'Friend on Outly'
-                      : (person.email.isEmpty ? 'No app' : person.email),
+                      : (person.email.isEmpty ? 'Not on Outly' : person.email),
                 ),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
