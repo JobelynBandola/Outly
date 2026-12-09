@@ -61,7 +61,7 @@ class _ParticipantDialogState extends State<ParticipantDialog> {
           const Padding(
             padding: EdgeInsets.only(bottom: 12),
             child: Text(
-              "For someone who doesn't have the app. Only a name is needed.",
+              "For someone who isn't on Outly yet. Only a name is needed.",
               style: TextStyle(fontSize: 13),
             ),
           ),

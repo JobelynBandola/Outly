@@ -24,8 +24,6 @@ class ProfilePage extends StatelessWidget {
           'Profile',
           style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, letterSpacing: -0.5),
         ),
-        const SizedBox(height: 4),
-        const HintText('Your account for inviting friends, group chat and sharing location.'),
         const SizedBox(height: 18),
         if (!cloud.ready)
           MessageCard(cloud.initError)
@@ -205,11 +203,6 @@ class _VerifyCardState extends State<_VerifyCard> {
               ),
             ],
           ),
-          const SizedBox(height: 6),
-          const HintText(
-            'We sent you a link. Verifying lets you accept invitations to '
-            "other people's galas.",
-          ),
           const SizedBox(height: 10),
           Row(
             children: [
@@ -361,10 +354,6 @@ class FriendCodeCard extends StatelessWidget {
                   letterSpacing: 3,
                   color: context.brandColor,
                 ),
-              ),
-              const SizedBox(height: 4),
-              HintText(
-                'Share it so friends can send you a request. They only see your name.',
               ),
               const SizedBox(height: 10),
               Row(

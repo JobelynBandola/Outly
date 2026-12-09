@@ -12,7 +12,15 @@ const currency = '₱';
 /// Stands in for the host in expenses (the host isn't in the people list).
 const hostId = 'host';
 
-const galaStatuses = ['Planned', 'Confirmed', 'Completed', 'Cancelled'];
+const galaStatuses = ['Planning', 'Upcoming', 'Done'];
+
+/// Maps the old status names onto the current three.
+String normalizeStatus(String? value) => switch (value) {
+  'Planning' || 'Upcoming' || 'Done' => value!,
+  'Confirmed' => 'Upcoming',
+  'Completed' || 'Cancelled' => 'Done',
+  _ => 'Planning',
+};
 
 /// One-tap outing types. Users can also add their own.
 const suggestedTags = [

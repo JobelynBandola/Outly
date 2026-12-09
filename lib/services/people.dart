@@ -78,3 +78,20 @@ Participant participantForFriend(List<Participant> people, String uid, String na
   }
   return Participant(name: name, email: '', uid: uid);
 }
+
+/// Your own name as shown in participant lists. Filled in by [loadMyName].
+String myName = 'You';
+
+Future<void> loadMyName() async {
+  try {
+    if (Cloud.instance.ready && Cloud.instance.user != null) {
+      final who = await Cloud.instance.identity();
+      if (who.name.trim().isNotEmpty) myName = who.name.trim();
+    }
+  } catch (_) {}
+}
+
+/// You, as a participant of every gala you host. Never stored in the people
+/// list; it uses [hostId] so expenses can be paid by and split with you.
+Participant selfParticipant() =>
+    Participant(id: hostId, name: myName, email: '');

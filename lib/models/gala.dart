@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../core/constants.dart';
 import '../core/schedule.dart';
 import 'expense.dart';
 import 'location.dart';
@@ -15,12 +16,13 @@ class Gala {
     this.locations = const [],
     this.latitude = 0,
     this.longitude = 0,
-    this.status = 'Planned',
+    this.status = 'Planning',
     this.plan = '',
     this.tags = const [],
     this.weather = '',
     this.weatherCode = -1,
     this.thumbnail = '',
+    this.planColor = 0,
     this.participantIds = const [],
     this.expenses = const [],
   }) : id = id ?? DateTime.now().microsecondsSinceEpoch.toString();
@@ -44,6 +46,9 @@ class Gala {
 
   /// Base64 PNG of the plan image, captured when the gala is saved.
   final String thumbnail;
+
+  /// Background colour of the plan image (ARGB). 0 means the default green.
+  final int planColor;
   final List<String> participantIds;
 
   final List<Expense> expenses;
@@ -94,6 +99,22 @@ class Gala {
     return const [];
   }
 
+  /// Index (in [places]) of the primary location, the one weather and nearby
+  /// spots are based on. It is the stop matching the saved coordinates, or
+  /// the first stop.
+  int get primaryIndex {
+    final list = places;
+    if (latitude != 0 || longitude != 0) {
+      final i = list.indexWhere(
+        (stop) =>
+            (stop.latitude - latitude).abs() < 0.0001 &&
+            (stop.longitude - longitude).abs() < 0.0001,
+      );
+      if (i >= 0) return i;
+    }
+    return 0;
+  }
+
   /// Stops that are independent local businesses (SDG 8).
   int get localStops => places.where((place) => place.local).length;
 
@@ -104,6 +125,8 @@ class Gala {
     List<Expense>? expenses,
     List<GalaLocation>? locations,
     List<String>? participantIds,
+    String? thumbnail,
+    int? planColor,
   }) => Gala(
     id: id,
     name: name,
@@ -118,7 +141,8 @@ class Gala {
     tags: tags,
     weather: weather ?? this.weather,
     weatherCode: weatherCode ?? this.weatherCode,
-    thumbnail: thumbnail,
+    thumbnail: thumbnail ?? this.thumbnail,
+    planColor: planColor ?? this.planColor,
     participantIds: participantIds ?? this.participantIds,
     expenses: expenses ?? this.expenses,
   );
@@ -138,6 +162,7 @@ class Gala {
     'weather': weather,
     'weatherCode': weatherCode,
     'thumbnail': thumbnail,
+    'planColor': planColor,
     'participantIds': participantIds,
     'expenses': expenses.map((item) => item.toJson()).toList(),
   };
@@ -166,12 +191,13 @@ class Gala {
           .toList(),
       latitude: (json['latitude'] as num?)?.toDouble() ?? 0,
       longitude: (json['longitude'] as num?)?.toDouble() ?? 0,
-      status: json['status'] as String? ?? 'Planned',
+      status: normalizeStatus(json['status'] as String?),
       plan: json['plan'] as String? ?? '',
       tags: tags,
       weather: json['weather'] as String? ?? '',
       weatherCode: (json['weatherCode'] as num?)?.toInt() ?? -1,
       thumbnail: json['thumbnail'] as String? ?? '',
+      planColor: (json['planColor'] as num?)?.toInt() ?? 0,
       participantIds: ((json['participantIds'] as List?) ?? [])
           .cast<String>(),
       expenses: ((json['expenses'] as List?) ?? [])

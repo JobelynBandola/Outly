@@ -52,7 +52,7 @@ class Reminders {
   static Future<void> schedule(Gala gala) async {
     if (!_ready) return;
     await cancel(gala.id);
-    if (gala.status == 'Cancelled' || gala.status == 'Completed') return;
+    if (gala.status == 'Done') return;
 
     final first = gala.places.isEmpty ? null : gala.places.first;
     final body = [

@@ -111,10 +111,10 @@ class _ParticipantsPageState extends State<ParticipantsPage> {
     widget.onChanged();
   }
 
-  Future<void> remove(Participant person) async {
+  Future<bool> confirmRemove(Participant person) async {
     final galas = await widget.store.galas();
     final paid = expensesPaidBy(galas, person.id);
-    if (!mounted) return;
+    if (!mounted) return false;
     var unfriend = person.hasApp;
     final ok = await showDialog<bool>(
       context: context,
@@ -125,7 +125,7 @@ class _ParticipantsPageState extends State<ParticipantsPage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('They will be removed from every gala guest list on this phone.'),
+              const Text('They will be removed from every gala participant list on this phone.'),
               if (paid > 0)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
@@ -157,8 +157,22 @@ class _ParticipantsPageState extends State<ParticipantsPage> {
         ),
       ),
     );
-    if (ok != true) return;
-    await deleteParticipantEverywhere(widget.store, person, unfriend: unfriend);
+    if (ok != true) return false;
+    unfriendChoice[person.id] = unfriend;
+    return true;
+  }
+
+  /// People swiped away, hidden at once while the delete finishes.
+  final removed = <String>{};
+  final unfriendChoice = <String, bool>{};
+
+  Future<void> remove(Participant person) async {
+    setState(() => removed.add(person.id));
+    await deleteParticipantEverywhere(
+      widget.store,
+      person,
+      unfriend: unfriendChoice.remove(person.id) ?? false,
+    );
     widget.onChanged();
   }
 
@@ -171,11 +185,6 @@ class _ParticipantsPageState extends State<ParticipantsPage> {
         const Text(
           'Your people',
           style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, letterSpacing: -0.5),
-        ),
-        const SizedBox(height: 4),
-        const HintText(
-          'Use Add people to send a friend request with a code, or just type a name for anyone '
-          "who doesn't have the app.",
         ),
         const SizedBox(height: 18),
         if (!cloud.ready)
@@ -217,10 +226,18 @@ class _ParticipantsPageState extends State<ParticipantsPage> {
         const SizedBox(height: 12),
         if (widget.people.isEmpty)
           const MessageCard('No one here yet. Add a friend or type a name.'),
-        for (final person in widget.people)
+        for (final person in widget.people.where((p) => !removed.contains(p.id)))
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
-            child: Card(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(20),
+              child: Dismissible(
+              key: ValueKey('people-${person.id}'),
+              direction: DismissDirection.endToStart,
+              background: const SwipeDeleteBackground(),
+              confirmDismiss: (_) => confirmRemove(person),
+              onDismissed: (_) => remove(person),
+              child: Card(
               child: ListTile(
                 contentPadding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
                 leading: CircleAvatar(
@@ -240,7 +257,7 @@ class _ParticipantsPageState extends State<ParticipantsPage> {
                 subtitle: Text(
                   person.hasApp
                       ? 'Friend on Outly'
-                      : (person.email.isEmpty ? 'No app' : person.email),
+                      : (person.email.isEmpty ? 'Not on Outly' : person.email),
                 ),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -250,14 +267,11 @@ class _ParticipantsPageState extends State<ParticipantsPage> {
                       onPressed: () => edit(person),
                       icon: const Icon(Icons.edit_outlined),
                     ),
-                    IconButton(
-                      tooltip: 'Delete',
-                      onPressed: () => remove(person),
-                      icon: const Icon(Icons.delete_outline, color: Color(0xFFE05545)),
-                    ),
                   ],
                 ),
               ),
+            ),
+            ),
             ),
           ),
       ],

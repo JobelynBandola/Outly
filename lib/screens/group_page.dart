@@ -154,13 +154,6 @@ class _StartCardState extends State<_StartCard> {
               'Start a group for this gala',
               style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
             ),
-            const SizedBox(height: 6),
-            const HintText(
-              'This saves the plan online so you can invite friends, chat '
-              'with them and see each other on a map. You choose who is '
-              'invited and what each person can do. Sharing your location is '
-              'always optional and off until someone turns it on.',
-            ),
             const SizedBox(height: 16),
             FilledButton.icon(
               onPressed: busy ? null : start,
@@ -560,8 +553,6 @@ class _InviteSheetState extends State<_InviteSheet> {
               onSelectionChanged: (v) => setState(() => role = v.first),
             ),
           ),
-          const SizedBox(height: 4),
-          HintText(roleHints[role]!),
           const SizedBox(height: 14),
           const Text('Friends', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
           StreamBuilder<List<Friend>>(
@@ -666,7 +657,6 @@ class _InviteDialogState extends State<_InviteDialog> {
                     dense: true,
                     value: r,
                     title: Text(roleLabels[r]!),
-                    subtitle: Text(roleHints[r]!),
                   ),
               ],
             ),

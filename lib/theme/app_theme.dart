@@ -7,9 +7,48 @@ const brandDark = Color(0xFF1B5E20);
 
 const _radius = 20.0;
 
+/// The accent colour and its deeper shade, used for gradients that should
+/// follow the person's chosen accent in both light and dark mode.
+@immutable
+class BrandColors extends ThemeExtension<BrandColors> {
+  const BrandColors({required this.accent, required this.deep});
+  final Color accent;
+  final Color deep;
+
+  @override
+  BrandColors copyWith({Color? accent, Color? deep}) =>
+      BrandColors(accent: accent ?? this.accent, deep: deep ?? this.deep);
+
+  @override
+  BrandColors lerp(ThemeExtension<BrandColors>? other, double t) {
+    if (other is! BrandColors) return this;
+    return BrandColors(
+      accent: Color.lerp(accent, other.accent, t)!,
+      deep: Color.lerp(deep, other.deep, t)!,
+    );
+  }
+}
+
+/// Same hue as [base], with the given saturation (optional) and lightness.
+Color _tone(Color base, double lightness, [double? saturation]) {
+  final hsl = HSLColor.fromColor(base);
+  return hsl
+      .withSaturation((saturation ?? hsl.saturation).clamp(0.0, 1.0).toDouble())
+      .withLightness(lightness.clamp(0.0, 1.0).toDouble())
+      .toColor();
+}
+
 /// Theme-aware colours, read from the active [ColorScheme] so every widget
 /// follows light and dark mode automatically.
 extension ThemeColors on BuildContext {
+  /// Chosen accent for gradients (not lightened in dark mode).
+  Color get accent =>
+      Theme.of(this).extension<BrandColors>()?.accent ?? brand;
+
+  /// Deeper shade of the accent, the dark end of gradients.
+  Color get accentDeep =>
+      Theme.of(this).extension<BrandColors>()?.deep ?? brandDark;
+
   ColorScheme get _scheme => Theme.of(this).colorScheme;
 
   /// Main green (lighter in dark mode so it stays readable).
@@ -28,24 +67,36 @@ extension ThemeColors on BuildContext {
   Color get muted => _scheme.onSurfaceVariant;
 }
 
-ThemeData buildTheme(Brightness brightness) {
+ThemeData buildTheme(
+  Brightness brightness, {
+  Color accent = brand,
+  bool pureBlack = false,
+}) {
   final dark = brightness == Brightness.dark;
+  final hsl = HSLColor.fromColor(accent);
+  final deep = _tone(accent, hsl.lightness * 0.7);
 
   final scheme = ColorScheme.fromSeed(
-    seedColor: brand,
+    seedColor: accent,
     brightness: brightness,
   ).copyWith(
-    primary: dark ? const Color(0xFF66BB6A) : brand,
-    onPrimary: dark ? const Color(0xFF0B2410) : Colors.white,
-    primaryContainer: dark ? const Color(0xFF1F3A24) : const Color(0xFFE8F5E9),
-    onPrimaryContainer: dark ? const Color(0xFFC8E6C9) : brandDark,
-    surface: dark ? const Color(0xFF171A17) : Colors.white,
-    onSurface: dark ? const Color(0xFFE7ECE8) : const Color(0xFF141A15),
-    onSurfaceVariant: dark ? const Color(0xFF9CAA9E) : const Color(0xFF5B685E),
-    outlineVariant: dark ? const Color(0xFF2B312C) : const Color(0xFFE2E8E3),
+    primary: dark ? _tone(accent, 0.65) : accent,
+    onPrimary: dark ? _tone(accent, 0.10, 0.5) : Colors.white,
+    primaryContainer: dark
+        ? _tone(accent, 0.17, 0.3)
+        : _tone(accent, 0.94, hsl.saturation.clamp(0.0, 0.5).toDouble()),
+    onPrimaryContainer: dark ? _tone(accent, 0.85, 0.4) : deep,
+    surface: dark
+        ? (pureBlack ? const Color(0xFF0B0B0B) : _tone(accent, 0.09, 0.07))
+        : Colors.white,
+    onSurface: dark ? _tone(accent, 0.92, 0.1) : _tone(accent, 0.09, 0.12),
+    onSurfaceVariant: dark ? _tone(accent, 0.64, 0.08) : _tone(accent, 0.38, 0.08),
+    outlineVariant: dark ? _tone(accent, 0.17, 0.07) : _tone(accent, 0.90, 0.12),
   );
 
-  final background = dark ? const Color(0xFF0E110E) : Colors.white;
+  final background = dark
+      ? (pureBlack ? Colors.black : _tone(accent, 0.06, 0.08))
+      : Colors.white;
 
   OutlineInputBorder inputBorder(Color color, [double width = 1]) =>
       OutlineInputBorder(
@@ -57,9 +108,10 @@ ThemeData buildTheme(Brightness brightness) {
     useMaterial3: true,
     brightness: brightness,
     colorScheme: scheme,
+    extensions: [BrandColors(accent: accent, deep: deep)],
     scaffoldBackgroundColor: background,
     fontFamily: 'Roboto',
-    splashFactory: InkSparkle.splashFactory,
+    splashFactory: InkRipple.splashFactory,
     appBarTheme: AppBarTheme(
       backgroundColor: background,
       foregroundColor: scheme.onSurface,
