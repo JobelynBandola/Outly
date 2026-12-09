@@ -23,6 +23,7 @@ class PlanCard extends StatelessWidget {
     this.weatherText = '',
     this.weatherCode = -1,
     this.guests = const [],
+    this.background = 0,
   });
   final String name;
   final DateTime date;
@@ -37,6 +38,9 @@ class PlanCard extends StatelessWidget {
 
   /// Names of the people who are coming.
   final List<String> guests;
+
+  /// Background colour (ARGB). 0 means the default Outly green.
+  final int background;
 
   static const _canvasWidth = 360.0;
   static const _minHeight = 480.0;
@@ -201,9 +205,9 @@ class PlanCard extends StatelessWidget {
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: _minHeight),
       child: DecoratedBox(
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           gradient: LinearGradient(
-            colors: [brandDark, brand],
+            colors: planGradient(background),
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),
@@ -243,8 +247,6 @@ class PlanCard extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               line(Icons.calendar_month_outlined, longDateRange(date, endDate)),
-              if (weatherText.isNotEmpty)
-                line(weatherIconFor(weatherCode), weatherText),
               const SizedBox(height: 20),
               if (locations.isNotEmpty) ...[
                 caption('STOPS'),
@@ -259,6 +261,10 @@ class PlanCard extends StatelessWidget {
                       stopColumn(_firstColumnMax, locations.length),
                     ],
                   ),
+                const SizedBox(height: 20),
+              ],
+              if (weatherText.isNotEmpty) ...[
+                line(weatherIconFor(weatherCode), weatherText),
                 const SizedBox(height: 20),
               ],
               if (shownTags.isNotEmpty) ...[
@@ -303,4 +309,74 @@ class PlanCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Backgrounds offered for the plan image. The first is the original green.
+const planBackgrounds = <(String, int)>[
+  ('Forest', 0),
+  ('Ocean', 0xFF1565C0),
+  ('Teal', 0xFF00796B),
+  ('Grape', 0xFF6A1B9A),
+  ('Rose', 0xFFC2185B),
+  ('Sunset', 0xFFE65100),
+  ('Slate', 0xFF455A64),
+  ('Midnight', 0xFF1A237E),
+  ('Charcoal', 0xFF263238),
+];
+
+/// Deep-to-light gradient for a plan background colour.
+List<Color> planGradient(int value) {
+  if (value == 0) return const [brandDark, brand];
+  final base = Color(value);
+  final hsl = HSLColor.fromColor(base);
+  final deep = hsl.withLightness((hsl.lightness * 0.62).clamp(0.0, 1.0).toDouble());
+  return [deep.toColor(), base];
+}
+
+/// Row of colour dots for choosing the plan image background.
+class PlanBackgroundPicker extends StatelessWidget {
+  const PlanBackgroundPicker({
+    super.key,
+    required this.value,
+    required this.onChanged,
+  });
+  final int value;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 12,
+    runSpacing: 12,
+    children: [
+      for (final option in planBackgrounds)
+        Tooltip(
+          message: option.$1,
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: () => onChanged(option.$2),
+            child: Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(
+                  colors: planGradient(option.$2),
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                border: Border.all(
+                  color: option.$2 == value
+                      ? Theme.of(context).colorScheme.onSurface
+                      : Colors.transparent,
+                  width: 2.5,
+                ),
+              ),
+              child: option.$2 == value
+                  ? const Icon(Icons.check_rounded, color: Colors.white, size: 20)
+                  : null,
+            ),
+          ),
+        ),
+    ],
+  );
 }

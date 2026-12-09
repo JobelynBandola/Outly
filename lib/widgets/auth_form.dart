@@ -102,11 +102,6 @@ class _AuthFormState extends State<AuthForm> {
             signUp ? 'Create your account' : 'Sign in',
             style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
           ),
-          const SizedBox(height: 4),
-          const HintText(
-            'An account lets you invite friends to a gala, chat with them and '
-            'share your location.',
-          ),
           const SizedBox(height: 16),
           OutlinedButton.icon(
             onPressed: busy ? null : google,

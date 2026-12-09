@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../core/format.dart';
 import '../models/cloud_models.dart';
 import '../models/gala.dart';
+import '../models/location.dart';
 import '../models/participant.dart';
 import '../models/weather_info.dart';
 import '../services/api_service.dart';
@@ -17,6 +18,7 @@ import '../widgets/common.dart';
 import '../widgets/friend_requests.dart';
 import '../widgets/shared_section.dart';
 import '../widgets/theme_menu.dart';
+import 'calendar_page.dart';
 import 'gala_detail_page.dart';
 import 'gala_editor.dart';
 import 'group_page.dart';
@@ -260,7 +262,9 @@ class _HomeScreenState extends State<HomeScreen> {
               width: 36,
               height: 36,
               decoration: BoxDecoration(
-                gradient: const LinearGradient(colors: [brandDark, brand]),
+                gradient: LinearGradient(
+                  colors: [context.accentDeep, context.accent],
+                ),
                 borderRadius: BorderRadius.circular(12),
               ),
               child: const Icon(
@@ -281,11 +285,17 @@ class _HomeScreenState extends State<HomeScreen> {
         index: tab,
         children: [
           dashboard(),
+          GalaCalendarPage(
+            items: calendarItems(),
+            onOpen: (item) => item.shared == null
+                ? openDetail(item.gala)
+                : openShared(item.shared!),
+          ),
           ParticipantsPage(people: people, store: store, onChanged: load),
           const ProfilePage(),
         ],
       ),
-      floatingActionButton: tab == 0
+      floatingActionButton: tab <= 1
           ? FloatingActionButton.extended(
               onPressed: edit,
               backgroundColor: context.brandColor,
@@ -311,6 +321,11 @@ class _HomeScreenState extends State<HomeScreen> {
             label: 'Galas',
           ),
           const NavigationDestination(
+            icon: Icon(Icons.calendar_month_outlined),
+            selectedIcon: Icon(Icons.calendar_month),
+            label: 'Calendar',
+          ),
+          const NavigationDestination(
             icon: FriendRequestBadge(child: Icon(Icons.people_outline)),
             selectedIcon: FriendRequestBadge(child: Icon(Icons.people)),
             label: 'People',
@@ -323,6 +338,18 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
       ),
     );
+  }
+
+  /// Every gala the calendar should show: your own plus the ones other people
+  /// shared with you.
+  List<CalendarItem> calendarItems() {
+    final me = Cloud.instance.uid;
+    return [
+      for (final gala in galas) CalendarItem(gala),
+      for (final group in groups)
+        if (me != null && group.ownerId != me)
+          CalendarItem(group.toGala(), shared: group),
+    ];
   }
 
   Widget dashboard() {
@@ -492,75 +519,232 @@ class _HomeScreenState extends State<HomeScreen> {
     ),
   );
 
+  Widget heroCircle(double size, int alpha) => Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      color: Colors.white.withAlpha(alpha),
+    ),
+  );
+
+  Widget heroLine(IconData icon, String text) => Padding(
+    padding: const EdgeInsets.only(top: 6),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 17, color: Colors.white70),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            text,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.white, fontSize: 14),
+          ),
+        ),
+      ],
+    ),
+  );
+
   Widget hero(Gala? next) {
-    final place = next == null || next.places.isEmpty
-        ? null
-        : shortName(next.places.first.name);
+    final places = next?.places ?? const [];
+    final guests = next?.participantIds.length ?? 0;
     return Container(
-      padding: const EdgeInsets.all(22),
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [brandDark, brand],
+        gradient: LinearGradient(
+          colors: [context.accentDeep, context.accent],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
         borderRadius: BorderRadius.circular(28),
         boxShadow: [
           BoxShadow(
-            color: brandDark.withAlpha(70),
+            color: context.accentDeep.withAlpha(70),
             blurRadius: 24,
             offset: const Offset(0, 12),
           ),
         ],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Stack(
         children: [
-          pill(
-            next == null ? 'MAKE TIME FOR FUN' : whenLabel(next.date, next.endDate),
-            color: Colors.white,
-            background: Colors.white.withAlpha(38),
-            icon: next == null ? null : Icons.schedule,
-          ),
-          const SizedBox(height: 14),
-          Text(
-            next == null ? 'Plan something\nmemorable.' : next.name,
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 30,
-              height: 1.05,
-              fontWeight: FontWeight.w900,
-              letterSpacing: -0.6,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            next == null
-                ? 'Your next great outing starts with one tap.'
-                : [
-                    shortDateRange(next.date, next.endDate),
-                    if (place != null) place,
-                  ].join(' · '),
-            style: const TextStyle(color: Colors.white70, fontSize: 14),
-          ),
-          const SizedBox(height: 18),
-          FilledButton.icon(
-            onPressed: next == null ? edit : () => openDetail(next),
-            icon: Icon(
-              next == null ? Icons.add_rounded : Icons.arrow_forward_rounded,
-              size: 19,
-            ),
-            label: Text(next == null ? 'Create a gala' : 'View plan'),
-            style: FilledButton.styleFrom(
-              backgroundColor: Colors.white,
-              foregroundColor: brandDark,
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-            ),
+          Positioned(right: -50, top: -50, child: heroCircle(170, 24)),
+          Positioned(right: 40, bottom: -70, child: heroCircle(130, 16)),
+          Padding(
+            padding: const EdgeInsets.all(22),
+            child: next == null ? heroEmpty() : heroNext(next, places, guests),
           ),
         ],
       ),
+    );
+  }
+
+  Widget heroEmpty() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      pill(
+        'MAKE TIME FOR FUN',
+        color: Colors.white,
+        background: Colors.white.withAlpha(38),
+      ),
+      const SizedBox(height: 14),
+      const Text(
+        'Plan something\nmemorable.',
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: 30,
+          height: 1.05,
+          fontWeight: FontWeight.w900,
+          letterSpacing: -0.6,
+        ),
+      ),
+      const SizedBox(height: 8),
+      const Text(
+        'Your next great outing starts with one tap.',
+        style: TextStyle(color: Colors.white70, fontSize: 14),
+      ),
+      const SizedBox(height: 18),
+      FilledButton.icon(
+        onPressed: edit,
+        icon: const Icon(Icons.add_rounded, size: 19),
+        label: const Text('Create a gala'),
+        style: FilledButton.styleFrom(
+          backgroundColor: Colors.white,
+          foregroundColor: context.accentDeep,
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+        ),
+      ),
+    ],
+  );
+
+  /// Big "14 days" style badge on the up-next card.
+  Widget heroCountdown(Gala next) {
+    final until = daysUntil(next.date);
+    final (big, small) = until > 0
+        ? ('$until', until == 1 ? 'day to go' : 'days to go')
+        : (until == 0 ? ('Today', 'is the day') : ('Now', 'happening'));
+    return Container(
+      constraints: const BoxConstraints(minWidth: 78),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.white.withAlpha(38),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            big,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 28,
+              height: 1,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            small,
+            style: const TextStyle(color: Colors.white70, fontSize: 11.5),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget heroNext(Gala next, List<GalaLocation> places, int guests) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        pill(
+          'UP NEXT',
+          color: Colors.white,
+          background: Colors.white.withAlpha(38),
+          icon: Icons.schedule,
+        ),
+        const SizedBox(height: 14),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Text(
+                next.name,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 26,
+                  height: 1.1,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: -0.5,
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            heroCountdown(next),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.fromLTRB(14, 6, 14, 14),
+          decoration: BoxDecoration(
+            color: Colors.black.withAlpha(34),
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              heroLine(
+                Icons.calendar_month_outlined,
+                shortDateRange(next.date, next.endDate),
+              ),
+              if (places.isNotEmpty)
+                heroLine(
+                  Icons.location_on_outlined,
+                  places.length == 1
+                      ? shortName(places.first.name)
+                      : '${shortName(places.first.name)} +${places.length - 1} more',
+                ),
+              heroLine(
+                Icons.people_outline,
+                guests == 0
+                    ? 'No guests yet'
+                    : '$guests guest${guests == 1 ? '' : 's'}',
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton.icon(
+            onPressed: () => openDetail(next),
+            icon: const Icon(Icons.arrow_forward_rounded, size: 19),
+            label: const Text('View plan'),
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.white,
+              foregroundColor: context.accentDeep,
+              padding: const EdgeInsets.symmetric(vertical: 13),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton.icon(
+            onPressed: () => openGroup(next, 0),
+            icon: const Icon(Icons.forum_rounded, size: 18),
+            label: const Text('Chat & tracker'),
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.white.withAlpha(46),
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(vertical: 13),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -634,9 +818,9 @@ class _HomeScreenState extends State<HomeScreen> {
         height: 104,
         child: bytes == null
             ? Container(
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   gradient: LinearGradient(
-                    colors: [brandDark, brand],
+                    colors: [context.accentDeep, context.accent],
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                   ),
@@ -649,6 +833,7 @@ class _HomeScreenState extends State<HomeScreen> {
               )
             : Image.memory(
                 bytes,
+                cacheWidth: 240,
                 fit: BoxFit.cover,
                 alignment: Alignment.topCenter,
                 gaplessPlayback: true,
@@ -662,7 +847,8 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget galaCard(Gala gala, {SharedGala? shared}) {
     final places = gala.places;
     final me = Cloud.instance.uid;
-    return Padding(
+    return RepaintBoundary(
+      child: Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Card(
         child: InkWell(
@@ -764,24 +950,13 @@ class _HomeScreenState extends State<HomeScreen> {
                         ],
                       ),
                       const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: FilledButton.tonalIcon(
-                              onPressed: () => openGroup(gala, 0),
-                              icon: const Icon(Icons.forum_rounded, size: 18),
-                              label: const Text('Chat'),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: FilledButton.tonalIcon(
-                              onPressed: () => openGroup(gala, 1),
-                              icon: const Icon(Icons.my_location_rounded, size: 18),
-                              label: const Text('Tracker'),
-                            ),
-                          ),
-                        ],
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.tonalIcon(
+                          onPressed: () => openGroup(gala, 0),
+                          icon: const Icon(Icons.forum_rounded, size: 18),
+                          label: const Text('Chat & tracker'),
+                        ),
                       ),
                     ],
                   ),
@@ -790,6 +965,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ),
+      ),
       ),
     );
   }

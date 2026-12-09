@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../core/format.dart';
 import '../core/geo.dart';
 import '../core/links.dart';
+import '../models/location.dart';
 import '../models/nearby_place.dart';
 import '../services/api_service.dart';
 import '../theme/app_theme.dart';
@@ -14,17 +16,19 @@ class NearbySection extends StatefulWidget {
   const NearbySection({
     super.key,
     required this.api,
-    required this.latitude,
-    required this.longitude,
+    required this.places,
+    required this.primaryIndex,
     required this.onAdd,
     required this.isAdded,
   });
 
   final ApiService api;
 
-  /// The first stop. Zero means no location has been chosen yet.
-  final double latitude;
-  final double longitude;
+  /// The gala's stops. Nearby spots are searched around one of them.
+  final List<GalaLocation> places;
+
+  /// Which stop is the primary one; it is searched first.
+  final int primaryIndex;
   final ValueChanged<NearbyPlace> onAdd;
   final bool Function(NearbyPlace) isAdded;
 
@@ -33,7 +37,8 @@ class NearbySection extends StatefulWidget {
 }
 
 class _NearbySectionState extends State<NearbySection> {
-  static const _maxShown = 12;
+  /// Height of the results window; the list scrolls inside it.
+  static const _windowHeight = 340.0;
 
   PlaceCategory category = PlaceCategory.pasalubong;
   bool localOnly = true;
@@ -42,11 +47,35 @@ class _NearbySectionState extends State<NearbySection> {
   final cache = <PlaceCategory, List<NearbyPlace>>{};
   int request = 0;
 
-  bool get hasOrigin => widget.latitude != 0 && widget.longitude != 0;
+  // A stop picked here instead of the primary one (matched by coordinates,
+  // because stops get re-sorted).
+  double? chosenLat;
+  double? chosenLon;
+  double fetchedLat = 0;
+  double fetchedLon = 0;
+
+  GalaLocation? get origin {
+    final places = widget.places;
+    if (places.isEmpty) return null;
+    if (chosenLat != null && chosenLon != null) {
+      for (final place in places) {
+        if (place.latitude == chosenLat && place.longitude == chosenLon) {
+          return place;
+        }
+      }
+    }
+    return places[widget.primaryIndex.clamp(0, places.length - 1).toInt()];
+  }
+
+  double get latitude => origin?.latitude ?? 0;
+  double get longitude => origin?.longitude ?? 0;
+  bool get hasOrigin => latitude != 0 && longitude != 0;
 
   @override
   void initState() {
     super.initState();
+    fetchedLat = latitude;
+    fetchedLon = longitude;
     if (hasOrigin) {
       loading = true;
       fetch(category);
@@ -56,9 +85,25 @@ class _NearbySectionState extends State<NearbySection> {
   @override
   void didUpdateWidget(NearbySection old) {
     super.didUpdateWidget(old);
-    final moved =
-        old.latitude != widget.latitude || old.longitude != widget.longitude;
-    if (!moved) return;
+    // A new primary stop takes over from any stop picked here.
+    if (old.places.isNotEmpty) {
+      final oldPrimary =
+          old.places[old.primaryIndex.clamp(0, old.places.length - 1).toInt()];
+      final newPrimary = origin == null
+          ? null
+          : widget.places[widget.primaryIndex
+                .clamp(0, widget.places.length - 1)
+                .toInt()];
+      if (newPrimary == null ||
+          newPrimary.latitude != oldPrimary.latitude ||
+          newPrimary.longitude != oldPrimary.longitude) {
+        chosenLat = null;
+        chosenLon = null;
+      }
+    }
+    if (latitude == fetchedLat && longitude == fetchedLon) return;
+    fetchedLat = latitude;
+    fetchedLon = longitude;
     cache.clear();
     if (hasOrigin) {
       setState(() {
@@ -74,12 +119,27 @@ class _NearbySectionState extends State<NearbySection> {
     }
   }
 
+  /// Searches around another stop.
+  void chooseOrigin(GalaLocation place) {
+    if (place.latitude == latitude && place.longitude == longitude) return;
+    setState(() {
+      chosenLat = place.latitude;
+      chosenLon = place.longitude;
+      fetchedLat = place.latitude;
+      fetchedLon = place.longitude;
+      cache.clear();
+      loading = true;
+      error = null;
+    });
+    fetch(category);
+  }
+
   Future<void> fetch(PlaceCategory target) async {
     final token = ++request;
     try {
       final places = await widget.api.nearbyPlaces(
-        widget.latitude,
-        widget.longitude,
+        latitude,
+        longitude,
         target,
       );
       if (!mounted || token != request) return;
@@ -121,12 +181,45 @@ class _NearbySectionState extends State<NearbySection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        HintText(
-          'SDG 8 · Decent work and economic growth. Spending at independent local shops and eateries keeps income in the community.',
-        ),
-        const SizedBox(height: 4),
-        HintText('Tap a place to open its website. Tap + to add it as a stop.'),
-        const SizedBox(height: 12),
+        if (widget.places.length > 1) ...[
+          Text(
+            'Search near',
+            style: TextStyle(
+              color: context.muted,
+              fontWeight: FontWeight.w700,
+              fontSize: 13,
+            ),
+          ),
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (var i = 0; i < widget.places.length; i++)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      avatar: i == widget.primaryIndex
+                          ? Icon(
+                              Icons.star_rounded,
+                              size: 18,
+                              color: context.brandColor,
+                            )
+                          : null,
+                      label: Text(
+                        '${i + 1}. ${shortName(widget.places[i].name)}',
+                      ),
+                      selected: widget.places[i].latitude == latitude &&
+                          widget.places[i].longitude == longitude,
+                      showCheckmark: false,
+                      onSelected: (_) => chooseOrigin(widget.places[i]),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+        ],
         if (!hasOrigin)
           const MessageCard(
             'Add a location first and we will suggest places nearby.',
@@ -166,7 +259,6 @@ class _NearbySectionState extends State<NearbySection> {
               'Local independents only',
               style: TextStyle(fontWeight: FontWeight.w700),
             ),
-            subtitle: const Text('Hides places tagged as chains on the map'),
           ),
           results(),
         ],
@@ -197,25 +289,29 @@ class _NearbySectionState extends State<NearbySection> {
       );
     }
     final all = cache[category] ?? const <NearbyPlace>[];
-    final shown = all
+    final filtered = all
         .where((place) => !localOnly || !place.isChain)
-        .take(_maxShown)
         .toList();
-    if (shown.isEmpty) {
+    if (filtered.isEmpty) {
       return MessageCard(
         all.isEmpty
             ? 'No ${category.label.toLowerCase()} found within 1.5 km. OpenStreetMap coverage varies, so try another category.'
             : 'Only chains found nearby. Turn off "Local independents only" to see them.',
       );
     }
+    // A fixed-height window that scrolls on its own, so a long list never
+    // pushes the rest of the page away.
     return Card(
-      child: Column(
-        children: [
-          for (var i = 0; i < shown.length; i++) ...[
-            if (i > 0) const Divider(),
-            tile(shown[i]),
-          ],
-        ],
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: _windowHeight),
+        child: ListView.separated(
+          shrinkWrap: true,
+          padding: EdgeInsets.zero,
+          physics: const ClampingScrollPhysics(),
+          itemCount: filtered.length,
+          separatorBuilder: (context, index) => const Divider(),
+          itemBuilder: (_, i) => tile(filtered[i]),
+        ),
       ),
     );
   }

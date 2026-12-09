@@ -112,11 +112,6 @@ class _AddPeopleSheetState extends State<_AddPeopleSheet> {
               'Add people',
               style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900),
             ),
-            const SizedBox(height: 4),
-            const HintText(
-              'Pick friends who use Outly, or type a name for someone who '
-              "doesn't have the app.",
-            ),
             const SizedBox(height: 14),
             OutlinedButton.icon(
               onPressed: addByName,

@@ -172,11 +172,6 @@ class _ParticipantsPageState extends State<ParticipantsPage> {
           'Your people',
           style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, letterSpacing: -0.5),
         ),
-        const SizedBox(height: 4),
-        const HintText(
-          'Use Add people to send a friend request with a code, or just type a name for anyone '
-          "who doesn't have the app.",
-        ),
         const SizedBox(height: 18),
         if (!cloud.ready)
           MessageCard(cloud.initError)

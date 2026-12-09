@@ -240,7 +240,11 @@ class SharedGala {
     );
   }
 
-  Gala toGala() => Gala.fromJson(data);
+  static final _galaCache = Expando<Gala>();
+
+  /// Parsed once per snapshot; rebuilding the home list must not re-parse the
+  /// JSON and re-decode the thumbnail every time.
+  Gala toGala() => _galaCache[this] ??= Gala.fromJson(data);
 
   GroupMember? member(String? uid) {
     for (final m in members) {
