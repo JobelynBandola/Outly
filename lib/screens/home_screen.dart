@@ -390,7 +390,7 @@ class _HomeScreenState extends State<HomeScreen> {
             children: [
               stat(Icons.event_available_rounded, '${galas.length}', 'Galas'),
               const SizedBox(width: 10),
-              stat(Icons.people_alt_outlined, '$totalGuests', 'Guests'),
+              stat(Icons.people_alt_outlined, '$totalGuests', 'Participants'),
             ],
           ),
           const SharedSection(),
@@ -519,15 +519,6 @@ class _HomeScreenState extends State<HomeScreen> {
     ),
   );
 
-  Widget heroCircle(double size, int alpha) => Container(
-    width: size,
-    height: size,
-    decoration: BoxDecoration(
-      shape: BoxShape.circle,
-      color: Colors.white.withAlpha(alpha),
-    ),
-  );
-
   Widget heroLine(IconData icon, String text) => Padding(
     padding: const EdgeInsets.only(top: 6),
     child: Row(
@@ -569,8 +560,6 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       child: Stack(
         children: [
-          Positioned(right: -50, top: -50, child: heroCircle(170, 24)),
-          Positioned(right: 40, bottom: -70, child: heroCircle(130, 16)),
           Padding(
             padding: const EdgeInsets.all(22),
             child: next == null ? heroEmpty() : heroNext(next, places, guests),
@@ -710,8 +699,8 @@ class _HomeScreenState extends State<HomeScreen> {
               heroLine(
                 Icons.people_outline,
                 guests == 0
-                    ? 'No guests yet'
-                    : '$guests guest${guests == 1 ? '' : 's'}',
+                    ? 'No participants yet'
+                    : '$guests participant${guests == 1 ? '' : 's'}',
               ),
             ],
           ),
@@ -931,7 +920,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         children: [
                           if (shared == null)
                             pill(
-                              '${gala.participantIds.length} guest${gala.participantIds.length == 1 ? '' : 's'}',
+                              '${gala.participantIds.length} participant${gala.participantIds.length == 1 ? '' : 's'}',
                               color: context.muted,
                               icon: Icons.people_outline,
                             )

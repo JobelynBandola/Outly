@@ -333,8 +333,9 @@ List<Color> planGradient(int value) {
   return [deep.toColor(), base];
 }
 
-/// Row of colour dots for choosing the plan image background.
-class PlanBackgroundPicker extends StatelessWidget {
+/// Drop bar for choosing the plan image background: collapsed it shows the
+/// current colour, tapped it opens the row of colour dots.
+class PlanBackgroundPicker extends StatefulWidget {
   const PlanBackgroundPicker({
     super.key,
     required this.value,
@@ -344,39 +345,107 @@ class PlanBackgroundPicker extends StatelessWidget {
   final ValueChanged<int> onChanged;
 
   @override
-  Widget build(BuildContext context) => Wrap(
-    spacing: 12,
-    runSpacing: 12,
-    children: [
-      for (final option in planBackgrounds)
-        Tooltip(
-          message: option.$1,
-          child: InkWell(
-            customBorder: const CircleBorder(),
-            onTap: () => onChanged(option.$2),
-            child: Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: LinearGradient(
-                  colors: planGradient(option.$2),
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                border: Border.all(
-                  color: option.$2 == value
-                      ? Theme.of(context).colorScheme.onSurface
-                      : Colors.transparent,
-                  width: 2.5,
-                ),
+  State<PlanBackgroundPicker> createState() => _PlanBackgroundPickerState();
+}
+
+class _PlanBackgroundPickerState extends State<PlanBackgroundPicker> {
+  bool open = false;
+
+  Widget dot(BuildContext context, (String, int) option, {double size = 40}) {
+    final selected = option.$2 == widget.value;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: LinearGradient(
+          colors: planGradient(option.$2),
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        border: Border.all(
+          color: selected
+              ? Theme.of(context).colorScheme.onSurface
+              : Colors.transparent,
+          width: 2.5,
+        ),
+      ),
+      child: selected
+          ? Icon(Icons.check_rounded, color: Colors.white, size: size / 2)
+          : null,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final current = planBackgrounds.firstWhere(
+      (option) => option.$2 == widget.value,
+      orElse: () => planBackgrounds.first,
+    );
+    return Container(
+      decoration: BoxDecoration(
+        border: Border.all(color: scheme.outlineVariant),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            onTap: () => setState(() => open = !open),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Row(
+                children: [
+                  const Icon(Icons.palette_outlined, size: 20),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Text(
+                      'Customize background',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  Text(current.$1, style: TextStyle(color: scheme.outline)),
+                  const SizedBox(width: 8),
+                  dot(context, current, size: 22),
+                  const SizedBox(width: 4),
+                  AnimatedRotation(
+                    turns: open ? 0.5 : 0,
+                    duration: const Duration(milliseconds: 200),
+                    child: const Icon(Icons.keyboard_arrow_down_rounded),
+                  ),
+                ],
               ),
-              child: option.$2 == value
-                  ? const Icon(Icons.check_rounded, color: Colors.white, size: 20)
-                  : null,
             ),
           ),
-        ),
-    ],
-  );
+          AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOut,
+            alignment: Alignment.topCenter,
+            child: open
+                ? Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 2, 14, 14),
+                    child: Wrap(
+                      spacing: 12,
+                      runSpacing: 12,
+                      children: [
+                        for (final option in planBackgrounds)
+                          Tooltip(
+                            message: option.$1,
+                            child: InkWell(
+                              customBorder: const CircleBorder(),
+                              onTap: () => widget.onChanged(option.$2),
+                              child: dot(context, option),
+                            ),
+                          ),
+                      ],
+                    ),
+                  )
+                : const SizedBox(width: double.infinity),
+          ),
+        ],
+      ),
+    );
+  }
 }

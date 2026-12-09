@@ -126,3 +126,16 @@ class MessageCard extends StatelessWidget {
     ),
   );
 }
+
+/// Red strip revealed behind a row while it is swiped away to delete it.
+class SwipeDeleteBackground extends StatelessWidget {
+  const SwipeDeleteBackground({super.key});
+
+  @override
+  Widget build(BuildContext context) => Container(
+    color: const Color(0xFFE05545),
+    alignment: Alignment.centerRight,
+    padding: const EdgeInsets.only(right: 24),
+    child: const Icon(Icons.delete_outline, color: Colors.white),
+  );
+}

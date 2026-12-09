@@ -16,7 +16,6 @@ import '../core/schedule.dart';
 import '../models/expense.dart';
 import '../models/gala.dart';
 import '../models/location.dart';
-import '../models/nearby_place.dart';
 import '../models/participant.dart';
 import '../models/weather_info.dart';
 import '../services/api_service.dart';
@@ -26,7 +25,6 @@ import '../widgets/common.dart';
 import '../services/people.dart';
 import '../widgets/expense_dialog.dart';
 import '../widgets/group_actions.dart';
-import '../widgets/nearby_section.dart';
 import '../widgets/plan_card.dart';
 import 'gala_editor.dart';
 import 'group_page.dart';
@@ -220,15 +218,6 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
             headerCard(),
             GroupQuickActions(galaId: gala.id, onOpen: openGroup),
             section('Locations', locationWidgets(), icon: Icons.place_outlined),
-            section('Nearby local spots', [
-              NearbySection(
-                api: widget.api,
-                places: gala.places,
-                primaryIndex: gala.primaryIndex,
-                onAdd: addNearby,
-                isAdded: isAdded,
-              ),
-            ], icon: Icons.storefront_outlined),
             if (gala.plan.trim().isNotEmpty)
               section('Plan', [
                 Card(
@@ -340,36 +329,6 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
     return 'Someone';
   }
 
-  // ----- Nearby local spots (SDG 8) -----
-
-  bool isAdded(NearbyPlace place) => gala.places.any(
-    (item) =>
-        item.name == place.name &&
-        (item.latitude - place.latitude).abs() < 0.0001 &&
-        (item.longitude - place.longitude).abs() < 0.0001,
-  );
-
-  Future<void> addNearby(NearbyPlace place) async {
-    if (isAdded(place)) return;
-    await apply(
-      gala.copyWith(
-        locations: [
-          ...gala.places,
-          GalaLocation(
-            name: place.name,
-            latitude: place.latitude,
-            longitude: place.longitude,
-            local: !place.isChain,
-            // Same day as the last stop, so trips stay grouped sensibly.
-            date: gala.places.isEmpty ? '' : gala.places.last.date,
-            website: place.website,
-          ),
-        ],
-      ),
-    );
-    message('Added ${place.name} to your stops.');
-  }
-
   // ----- Expenses -----
 
   Future<void> editExpense(
@@ -377,7 +336,7 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
     Expense? existing,
   ]) async {
     if (invited.isEmpty) {
-      message('Invite guests first. Expenses are split between guests.');
+      message('Add participants first. Expenses are split between participants.');
       return;
     }
     final result = await showDialog<Expense>(
@@ -446,7 +405,12 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
           child: Column(
             children: [
               for (final e in expenses)
-                ListTile(
+                Dismissible(
+                  key: ValueKey('expense-${e.id}'),
+                  direction: DismissDirection.endToStart,
+                  background: const SwipeDeleteBackground(),
+                  onDismissed: (_) => deleteExpense(e),
+                  child: ListTile(
                   dense: true,
                   title: Text(
                     e.title,
@@ -455,21 +419,12 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
                   subtitle: Text(
                     'Paid by ${nameOf(e.paidBy)} · split ${e.splitWith.length} way${e.splitWith.length == 1 ? '' : 's'}',
                   ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        money(e.amount),
-                        style: const TextStyle(fontWeight: FontWeight.w800),
-                      ),
-                      IconButton(
-                        tooltip: 'Delete expense',
-                        icon: const Icon(Icons.close, size: 18),
-                        onPressed: () => deleteExpense(e),
-                      ),
-                    ],
+                  trailing: Text(
+                    money(e.amount),
+                    style: const TextStyle(fontWeight: FontWeight.w800),
                   ),
                   onTap: () => editExpense(invited, e),
+                  ),
                 ),
             ],
           ),

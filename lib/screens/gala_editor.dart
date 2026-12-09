@@ -158,13 +158,14 @@ class _GalaEditorState extends State<GalaEditor> {
   /// screen's own copy is cleaned too.
   final deletedPeople = <String>{};
 
-  Future<void> deletePerson(Participant person) async {
+  /// Asks before a swiped-away person is deleted for good.
+  Future<bool> confirmDeletePerson(Participant person) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text('Delete ${person.name.isEmpty ? 'this person' : person.name}?'),
         content: const Text(
-          'They will be removed from every gala guest list on this phone, '
+          'They will be removed from every gala participant list on this phone, '
           'and any expenses split with them.',
         ),
         actions: [
@@ -179,14 +180,17 @@ class _GalaEditorState extends State<GalaEditor> {
         ],
       ),
     );
-    if (ok != true) return;
-    await deleteParticipantEverywhere(LocalStore(), person);
-    if (!mounted) return;
+    return ok == true;
+  }
+
+  Future<void> deletePerson(Participant person) async {
+    // Leave the list first so the swiped row is gone right away.
     setState(() {
       deletedPeople.add(person.id);
       peopleList.removeWhere((p) => p.id == person.id);
       selected.remove(person.id);
     });
+    await deleteParticipantEverywhere(LocalStore(), person);
   }
 
   /// Names of the participants ticked in the participant list, for the plan image.
@@ -1044,22 +1048,24 @@ class _GalaEditorState extends State<GalaEditor> {
             ),
             const SizedBox(height: 6),
             for (final person in peopleList)
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                value: selected.contains(person.id),
-                title: Text(person.name.isEmpty ? 'Unnamed' : person.name),
-                subtitle: person.hasApp
-                    ? const Text('Friend on Outly')
-                    : (person.email.isEmpty ? const Text('No app') : Text(person.email)),
-                secondary: IconButton(
-                  tooltip: 'Delete person',
-                  icon: const Icon(Icons.delete_outline, color: Color(0xFFE05545)),
-                  onPressed: () => deletePerson(person),
-                ),
-                onChanged: (value) => setState(
-                  () => value == true
-                      ? selected.add(person.id)
-                      : selected.remove(person.id),
+              Dismissible(
+                key: ValueKey('person-${person.id}'),
+                direction: DismissDirection.endToStart,
+                background: const SwipeDeleteBackground(),
+                confirmDismiss: (_) => confirmDeletePerson(person),
+                onDismissed: (_) => deletePerson(person),
+                child: CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: selected.contains(person.id),
+                  title: Text(person.name.isEmpty ? 'Unnamed' : person.name),
+                  subtitle: person.hasApp
+                      ? const Text('Friend on Outly')
+                      : (person.email.isEmpty ? const Text('No app') : Text(person.email)),
+                  onChanged: (value) => setState(
+                    () => value == true
+                        ? selected.add(person.id)
+                        : selected.remove(person.id),
+                  ),
                 ),
               ),
           ]),
