@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:add_2_calendar/add_2_calendar.dart';
 import 'package:flutter/material.dart';
@@ -18,17 +17,18 @@ import '../core/schedule.dart';
 import '../models/expense.dart';
 import '../models/gala.dart';
 import '../models/location.dart';
-import '../models/nearby_place.dart';
 import '../models/participant.dart';
 import '../models/weather_info.dart';
 import '../services/api_service.dart';
 import '../services/local_store.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
+import '../services/people.dart';
 import '../widgets/expense_dialog.dart';
-import '../widgets/nearby_section.dart';
+import '../widgets/group_actions.dart';
 import '../widgets/plan_card.dart';
 import 'gala_editor.dart';
+import 'group_page.dart';
 
 class GalaDetailPage extends StatefulWidget {
   const GalaDetailPage({
@@ -37,11 +37,19 @@ class GalaDetailPage extends StatefulWidget {
     required this.people,
     required this.api,
     required this.onSave,
+    this.readOnly = false,
+    this.shared = false,
   });
   final Gala gala;
   final List<Participant> people;
   final ApiService api;
   final Future<bool> Function(Gala) onSave;
+
+  /// True for galas shared with you where you may not change the plan.
+  final bool readOnly;
+
+  /// True for a gala someone else hosts, so you are not its host.
+  final bool shared;
   @override
   State<GalaDetailPage> createState() => _GalaDetailPageState();
 }
@@ -57,6 +65,9 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
     super.initState();
     gala = widget.gala;
     refreshWeather();
+    loadMyName().then((_) {
+      if (mounted) setState(() {});
+    });
   }
 
   void message(String text) =>
@@ -67,9 +78,10 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
     final places = gala.places;
     if (places.isEmpty) return;
     try {
+      final primary = places[gala.primaryIndex];
       final result = await widget.api.fetchWeather(
-        places.first.latitude,
-        places.first.longitude,
+        primary.latitude,
+        primary.longitude,
         gala.date,
       );
       if (!mounted || result == null) return;
@@ -107,6 +119,19 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
       refreshWeather();
     }
   }
+
+  /// [tab] 0 opens the group chat, 1 the live tracker, 2 the people list.
+  void openGroup([int tab = 0]) => Navigator.push<void>(
+    context,
+    MaterialPageRoute(
+      builder: (_) => GroupPage(
+        galaId: gala.id,
+        title: gala.name,
+        localGala: widget.readOnly ? null : gala,
+        initialTab: tab,
+      ),
+    ),
+  );
 
   List<String> guestNames() => [
     for (final person in widget.people)
@@ -215,28 +240,22 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
 
   @override
   Widget build(BuildContext context) {
-    final invited = widget.people
-        .where((person) => gala.participantIds.contains(person.id))
-        .toList();
+    final invited = [
+      // Shared galas only list their own members, so you are added on your
+      // own galas.
+      if (!widget.shared) selfParticipant(),
+      ...widget.people.where((person) => gala.participantIds.contains(person.id)),
+    ];
     return Scaffold(
       appBar: AppBar(
         title: Text(gala.name, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
-          IconButton(
-            tooltip: 'Add to calendar',
-            onPressed: addToCalendar,
-            icon: const Icon(Icons.event_available_outlined),
-          ),
-          IconButton(
-            tooltip: 'Share with friends',
-            onPressed: shareWithFriends,
-            icon: const Icon(Icons.group_outlined),
-          ),
-          IconButton(
-            tooltip: 'Edit gala',
-            onPressed: edit,
-            icon: const Icon(Icons.edit_outlined),
-          ),
+          if (!widget.readOnly)
+            IconButton(
+              tooltip: 'Edit gala',
+              onPressed: edit,
+              icon: const Icon(Icons.edit_outlined),
+            ),
         ],
       ),
       // A plain scroll view keeps the plan image built so it can be shared.
@@ -246,6 +265,7 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             headerCard(),
+            GroupQuickActions(galaId: gala.id, onOpen: openGroup),
             section('Locations', locationWidgets(), icon: Icons.place_outlined),
             section('Nearby local spots', [
               NearbySection(
@@ -298,9 +318,18 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
                     plan: gala.plan,
                     weatherText: liveWeather?.summary ?? gala.weather,
                     weatherCode: liveWeather?.code ?? gala.weatherCode,
+                    background: gala.planColor,
+                    status: gala.status,
                   ),
                 ),
               ),
+              if (!widget.readOnly) ...[
+                const SizedBox(height: 12),
+                PlanBackgroundPicker(
+                  value: gala.planColor,
+                  onChanged: changePlanColor,
+                ),
+              ],
               const SizedBox(height: 12),
               Row(
                 children: [
@@ -328,6 +357,25 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
     );
   }
 
+  /// Changes the plan image background and refreshes the saved thumbnail so
+  /// the card on the home screen matches.
+  Future<void> changePlanColor(int value) async {
+    if (value == gala.planColor) return;
+    setState(() => gala = gala.copyWith(planColor: value));
+    var updated = gala;
+    try {
+      final bytes = await capturePng(planKey, width: 320);
+      if (bytes != null) {
+        updated = gala.copyWith(thumbnail: base64Encode(bytes));
+      }
+    } on Exception {
+      // Keep the old thumbnail if capturing fails.
+    }
+    if (!mounted) return;
+    setState(() => gala = updated);
+    await widget.onSave(updated);
+  }
+
   Future<void> apply(Gala updated) async {
     setState(() => gala = updated);
     await widget.onSave(updated);
@@ -347,41 +395,11 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
 
   String nameOf(String id) {
     // Older galas may still reference the host.
-    if (id == hostId) return 'Host';
+    if (id == hostId) return myName;
     for (final person in widget.people) {
       if (person.id == id) return person.name.isEmpty ? 'Unnamed' : person.name;
     }
     return 'Someone';
-  }
-
-  // ----- Nearby local spots (SDG 8) -----
-
-  bool isAdded(NearbyPlace place) => gala.places.any(
-    (item) =>
-        item.name == place.name &&
-        (item.latitude - place.latitude).abs() < 0.0001 &&
-        (item.longitude - place.longitude).abs() < 0.0001,
-  );
-
-  Future<void> addNearby(NearbyPlace place) async {
-    if (isAdded(place)) return;
-    await apply(
-      gala.copyWith(
-        locations: [
-          ...gala.places,
-          GalaLocation(
-            name: place.name,
-            latitude: place.latitude,
-            longitude: place.longitude,
-            local: !place.isChain,
-            // Same day as the last stop, so trips stay grouped sensibly.
-            date: gala.places.isEmpty ? '' : gala.places.last.date,
-            website: place.website,
-          ),
-        ],
-      ),
-    );
-    message('Added ${place.name} to your stops.');
   }
 
   // ----- Expenses -----
@@ -390,8 +408,8 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
     List<Participant> invited, [
     Expense? existing,
   ]) async {
-    if (invited.isEmpty) {
-      message('Invite guests first. Expenses are split between guests.');
+    if (invited.length < 2) {
+      message('Add participants first. Expenses are split between participants.');
       return;
     }
     final result = await showDialog<Expense>(
@@ -464,7 +482,12 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
           child: Column(
             children: [
               for (final e in expenses)
-                ListTile(
+                Dismissible(
+                  key: ValueKey('expense-${e.id}'),
+                  direction: DismissDirection.endToStart,
+                  background: const SwipeDeleteBackground(),
+                  onDismissed: (_) => deleteExpense(e),
+                  child: ListTile(
                   dense: true,
                   title: Text(
                     e.title,
@@ -473,21 +496,12 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
                   subtitle: Text(
                     'Paid by ${nameOf(e.paidBy)} · split ${e.splitWith.length} way${e.splitWith.length == 1 ? '' : 's'}',
                   ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        money(e.amount),
-                        style: const TextStyle(fontWeight: FontWeight.w800),
-                      ),
-                      IconButton(
-                        tooltip: 'Delete expense',
-                        icon: const Icon(Icons.close, size: 18),
-                        onPressed: () => deleteExpense(e),
-                      ),
-                    ],
+                  trailing: Text(
+                    money(e.amount),
+                    style: const TextStyle(fontWeight: FontWeight.w800),
                   ),
                   onTap: () => editExpense(invited, e),
+                  ),
                 ),
             ],
           ),
@@ -605,30 +619,24 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
                   ? '${longDateRange(gala.date, gala.endDate)} · ${gala.dayCount} days'
                   : longDate(gala.date),
             ),
+            if (gala.places.isNotEmpty)
+              infoRow(
+                Icons.location_on_outlined,
+                gala.places.map((p) => shortName(p.name)).join(' · '),
+              ),
             if (weatherText.isNotEmpty)
               infoRow(
                 liveWeather?.icon ?? weatherIconFor(gala.weatherCode),
                 weatherText,
               ),
             const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: addToCalendar,
-                    icon: const Icon(Icons.edit_calendar_outlined),
-                    label: const Text('Add to calendar'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: shareWithFriends,
-                    icon: const Icon(Icons.group_outlined),
-                    label: const Text('Share with friends'),
-                  ),
-                ),
-              ],
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: addToCalendar,
+                icon: const Icon(Icons.edit_calendar_outlined),
+                label: const Text('Add to calendar'),
+              ),
             ),
             if (gala.tags.isNotEmpty)
               Padding(
@@ -645,6 +653,74 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
     );
   }
 
+  /// Tapping a stop lists what can be done with it, with plain labels.
+  Future<void> showStopActions(int i, List<LatLng> points) async {
+    final place = gala.places[i];
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  shortName(place.name),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.map_outlined),
+              title: const Text('Show on map'),
+              onTap: () => Navigator.pop(sheetContext, 'map'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.public_outlined),
+              title: const Text('View website'),
+              onTap: () => Navigator.pop(sheetContext, 'web'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'map') {
+      mapController.move(points[i], 16);
+    } else {
+      await openPlacePage(
+        context,
+        api: widget.api,
+        name: place.name,
+        latitude: place.latitude,
+        longitude: place.longitude,
+        website: place.website,
+      );
+    }
+  }
+
+  void recenterMap(List<LatLng> points) {
+    if (points.length > 1) {
+      mapController.fitCamera(
+        CameraFit.coordinates(
+          coordinates: points,
+          padding: const EdgeInsets.all(48),
+          maxZoom: 16,
+        ),
+      );
+    } else if (points.isNotEmpty) {
+      mapController.move(points.first, 15);
+    }
+  }
+
   List<Widget> locationWidgets() {
     final places = gala.places;
     if (places.isEmpty) {
@@ -656,11 +732,15 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
         .map((place) => LatLng(place.latitude, place.longitude))
         .toList();
     return [
-      ClipRRect(
+      RepaintBoundary(
+        child: ClipRRect(
         borderRadius: BorderRadius.circular(20),
         child: SizedBox(
           height: 220,
-          child: FlutterMap(
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: FlutterMap(
             key: ValueKey(places.length),
             mapController: mapController,
             options: MapOptions(
@@ -673,9 +753,10 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
                       maxZoom: 16,
                     )
                   : null,
-              // Static map so it doesn't fight with page scrolling.
               interactionOptions: const InteractionOptions(
-                flags: InteractiveFlag.none,
+                flags: InteractiveFlag.drag |
+                    InteractiveFlag.pinchZoom |
+                    InteractiveFlag.doubleTapZoom,
               ),
             ),
             children: [
@@ -718,7 +799,25 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
               ),
             ],
           ),
+              ),
+              Positioned(
+                top: 8,
+                right: 8,
+                child: Material(
+                  color: Theme.of(context).colorScheme.surface,
+                  elevation: 2,
+                  shape: const CircleBorder(),
+                  child: IconButton(
+                    tooltip: 'Recenter map',
+                    icon: const Icon(Icons.center_focus_strong_outlined),
+                    onPressed: () => recenterMap(points),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
+      ),
       ),
       const SizedBox(height: 10),
       if (places.length >= 3)
@@ -762,11 +861,29 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
                   foregroundColor: context.onBrand,
                   child: Text('${i + 1}'),
                 ),
-                title: Text(
-                  places[i].time.isEmpty
-                      ? shortName(places[i].name)
-                      : '${timeLabel(places[i].time)} · ${shortName(places[i].name)}',
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+                title: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        places[i].time.isEmpty
+                            ? shortName(places[i].name)
+                            : '${timeLabel(places[i].time)} · ${shortName(places[i].name)}',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    if (i == gala.primaryIndex && places.length > 1)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 6),
+                        child: Tooltip(
+                          message: 'Primary location',
+                          child: Icon(
+                            Icons.star_rounded,
+                            size: 16,
+                            color: context.brandColor,
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
                 subtitle: shortName(places[i].name) == places[i].name
                     ? null
@@ -775,42 +892,9 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (places[i].local)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: Tooltip(
-                          message: 'Local business',
-                          child: Icon(
-                            Icons.storefront_outlined,
-                            size: 18,
-                            color: context.brandColor,
-                          ),
-                        ),
-                      ),
-                    IconButton(
-                      tooltip: 'Show on map',
-                      visualDensity: VisualDensity.compact,
-                      icon: Icon(
-                        Icons.my_location,
-                        size: 18,
-                        color: context.brandColor,
-                      ),
-                      onPressed: () => mapController.move(points[i], 16),
-                    ),
-                  ],
-                ),
-                // Tapping a stop opens its website (or a web search).
-                onTap: () => openPlacePage(
-                  context,
-                  api: widget.api,
-                  name: places[i].name,
-                  latitude: places[i].latitude,
-                  longitude: places[i].longitude,
-                  website: places[i].website,
-                ),
+                trailing: Icon(Icons.more_horiz, color: context.muted),
+                // One clear action: tap a stop to choose what to do with it.
+                onTap: () => showStopActions(i, points),
               ),
             ],
           ],
@@ -819,15 +903,50 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
     ];
   }
 
+  /// Takes someone off this gala's guest list. They stay in "Your people".
+  Future<void> removeParticipant(Participant person) async {
+    final paid = expensesPaidBy([gala], person.id);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Remove ${person.name.isEmpty ? 'this person' : person.name}?'),
+        content: Text(
+          paid > 0
+              ? 'They will come off this gala and its expenses. $paid expense'
+                    '${paid == 1 ? '' : 's'} they paid will show as paid by you.'
+              : 'They will come off this gala and any expenses split with them.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final updated = withoutParticipant(gala, person.id);
+    if (await widget.onSave(updated) && mounted) {
+      setState(() => gala = updated);
+    }
+  }
+
   List<Widget> participantWidgets(List<Participant> invited) {
     if (invited.isEmpty) {
-      return const [
-        MessageCard(
-          'No participants yet. Tap the pencil to add or select participants.',
-        ),
-      ];
+      return const [MessageCard('No participants yet.')];
     }
     return [
+      if (invited.length < 2 && !widget.shared)
+        const Padding(
+          padding: EdgeInsets.only(bottom: 10),
+          child: HintText(
+            'Just you so far. Tap the pencil to add friends or type a name.',
+          ),
+        ),
       Card(
         child: Column(
           children: invited.map((person) {
@@ -843,7 +962,20 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
                 ),
               ),
               title: Text(person.name.isEmpty ? 'Unnamed' : person.name),
-              subtitle: person.email.isEmpty ? null : Text(person.email),
+              subtitle: Text(
+                person.id == hostId
+                    ? 'You · host'
+                    : person.hasApp
+                    ? 'Friend on Outly'
+                    : (person.email.isEmpty ? 'Not on Outly' : person.email),
+              ),
+              trailing: widget.readOnly || person.id == hostId
+                  ? null
+                  : IconButton(
+                      tooltip: 'Remove from this gala',
+                      icon: const Icon(Icons.person_remove_outlined),
+                      onPressed: () => removeParticipant(person),
+                    ),
             );
           }).toList(),
         ),

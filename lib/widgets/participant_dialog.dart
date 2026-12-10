@@ -46,16 +46,25 @@ class _ParticipantDialogState extends State<ParticipantDialog> {
         name: trimmed,
         email: email.text.trim(),
         availableDates: widget.existing?.availableDates ?? const [],
+        uid: widget.existing?.uid ?? '',
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.existing == null ? 'Add participant' : 'Edit participant'),
+    title: Text(widget.existing == null ? 'Add by name' : 'Edit participant'),
     content: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (widget.existing == null)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 12),
+            child: Text(
+              "For someone who isn't on Outly yet. Only a name is needed.",
+              style: TextStyle(fontSize: 13),
+            ),
+          ),
         TextField(
           controller: name,
           autofocus: true,

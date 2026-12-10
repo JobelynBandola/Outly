@@ -94,9 +94,8 @@ Widget pill(
 Widget statusPill(String status) => Builder(
   builder: (context) {
     final color = switch (status) {
-      'Confirmed' => context.brandColor,
-      'Completed' => context.muted,
-      'Cancelled' => const Color(0xFFE05545),
+      'Upcoming' => context.brandColor,
+      'Done' => context.muted,
       _ => const Color(0xFFD98A00),
     };
     return pill(status, color: color);
@@ -124,5 +123,18 @@ class MessageCard extends StatelessWidget {
       padding: const EdgeInsets.all(18),
       child: Text(text, style: TextStyle(color: context.muted, height: 1.4)),
     ),
+  );
+}
+
+/// Red strip revealed behind a row while it is swiped away to delete it.
+class SwipeDeleteBackground extends StatelessWidget {
+  const SwipeDeleteBackground({super.key});
+
+  @override
+  Widget build(BuildContext context) => Container(
+    color: const Color(0xFFE05545),
+    alignment: Alignment.centerRight,
+    padding: const EdgeInsets.only(right: 24),
+    child: const Icon(Icons.delete_outline, color: Colors.white),
   );
 }

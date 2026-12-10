@@ -19,7 +19,8 @@ import '../services/local_store.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
 import '../widgets/nearby_section.dart';
-import '../widgets/participant_dialog.dart';
+import '../services/people.dart';
+import '../widgets/add_people_sheet.dart';
 import '../widgets/plan_card.dart';
 import 'pin_picker_page.dart';
 
@@ -43,7 +44,7 @@ class _GalaEditorState extends State<GalaEditor> {
 
   /// Last day of a multi-day outing, or null for a single day.
   DateTime? endDate;
-  String status = 'Planned';
+  String status = 'Planning';
   double lat = 0, lon = 0;
   List<LocationSuggestion> suggestions = [];
   final locations = <GalaLocation>[];
@@ -65,6 +66,7 @@ class _GalaEditorState extends State<GalaEditor> {
   int weatherRequest = 0;
 
   String thumbnail = '';
+  int planColor = 0;
 
   @override
   void initState() {
@@ -76,12 +78,13 @@ class _GalaEditorState extends State<GalaEditor> {
     tagInput = TextEditingController();
     date = gala?.date ?? DateTime.now().add(const Duration(days: 1));
     endDate = gala?.endDate;
-    status = gala?.status ?? 'Planned';
+    status = gala?.status ?? 'Planning';
     lat = gala?.latitude ?? 0;
     lon = gala?.longitude ?? 0;
     weatherText = gala?.weather ?? '';
     weatherCode = gala?.weatherCode ?? -1;
     thumbnail = gala?.thumbnail ?? '';
+    planColor = gala?.planColor ?? 0;
     locations.addAll(sortStops(gala?.locations ?? const [], date));
     if (locations.isEmpty && lat != 0 && lon != 0) {
       locations.add(
@@ -89,22 +92,43 @@ class _GalaEditorState extends State<GalaEditor> {
       );
     }
     if (locations.isNotEmpty) {
-      lat = locations.first.latitude;
-      lon = locations.first.longitude;
+      // Keep the primary location the gala was saved with.
+      final saved = locations.indexWhere(
+        (stop) =>
+            (stop.latitude - lat).abs() < 0.0001 &&
+            (stop.longitude - lon).abs() < 0.0001,
+      );
+      activeLocation = saved < 0 ? 0 : saved;
+      lat = locations[activeLocation].latitude;
+      lon = locations[activeLocation].longitude;
       if (location.text.trim().isEmpty) {
-        location.text = locations.first.name;
+        location.text = locations[activeLocation].name;
       }
     }
     tags.addAll(gala?.tags ?? const []);
     selected.addAll(gala?.participantIds ?? []);
     peopleList = [...widget.people];
+    loadMyName().then((_) {
+      if (mounted) setState(() {});
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) loadWeather();
     });
   }
 
+  Timer? _previewTimer;
+
+  /// The plan image preview only needs to catch up once typing pauses.
+  void refreshPreviewSoon() {
+    _previewTimer?.cancel();
+    _previewTimer = Timer(const Duration(milliseconds: 300), () {
+      if (mounted) setState(() {});
+    });
+  }
+
   @override
   void dispose() {
+    _previewTimer?.cancel();
     name.dispose();
     location.dispose();
     plan.dispose();
@@ -113,27 +137,68 @@ class _GalaEditorState extends State<GalaEditor> {
     super.dispose();
   }
 
+  /// Opens the add-people sheet: pick friends who use Outly, or type a name
+  /// for someone who does not have the app.
   Future<void> addParticipantDirectly() async {
-    final result = await showDialog<Participant>(
-      context: context,
-      builder: (_) => const ParticipantDialog(),
-    );
-    if (result != null) {
+    final picked = await showAddPeopleSheet(context, people: peopleList);
+    if (picked == null || picked.isEmpty) return;
+    for (final result in picked) {
       final index = peopleList.indexWhere((person) => person.id == result.id);
       if (index == -1) {
         peopleList.add(result);
       } else {
         peopleList[index] = result;
       }
-      await LocalStore().saveParticipants(peopleList);
-      setState(() {
-        selected.add(result.id);
-      });
     }
+    await LocalStore().saveParticipants(peopleList);
+    setState(() {
+      selected.addAll(picked.map((person) => person.id));
+    });
+  }
+
+  /// Deletes someone from your people list entirely (every gala on this phone).
+  /// The gala being edited is updated through the ticked list, so the edit
+  /// screen's own copy is cleaned too.
+  final deletedPeople = <String>{};
+
+  /// Asks before a swiped-away person is deleted for good.
+  Future<bool> confirmDeletePerson(Participant person) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Delete ${person.name.isEmpty ? 'this person' : person.name}?'),
+        content: const Text(
+          'They will be removed from every gala participant list on this phone, '
+          'and any expenses split with them.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  Future<void> deletePerson(Participant person) async {
+    // Leave the list first so the swiped row is gone right away.
+    setState(() {
+      deletedPeople.add(person.id);
+      peopleList.removeWhere((p) => p.id == person.id);
+      selected.remove(person.id);
+    });
+    await deleteParticipantEverywhere(LocalStore(), person);
   }
 
   /// Names of the participants ticked in the participant list, for the plan image.
   List<String> get guestNames => [
+    myName,
     for (final person in peopleList)
       if (selected.contains(person.id) && person.name.trim().isNotEmpty)
         person.name.trim(),
@@ -348,6 +413,88 @@ class _GalaEditorState extends State<GalaEditor> {
       }
     });
     loadWeather();
+  }
+
+  /// Tapping a stop lists what can be done with it, with plain labels.
+  Future<void> showStopActions(int index) async {
+    final place = locations[index];
+    final isPrimary = index == activeLocation;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  shortName(place.name),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ),
+            if (!isPrimary)
+              ListTile(
+                leading: const Icon(Icons.star_outline_rounded),
+                title: const Text('Make primary'),
+                subtitle: const Text('Used for weather and nearby spots'),
+                onTap: () => Navigator.pop(sheetContext, 'primary'),
+              ),
+            ListTile(
+              leading: const Icon(Icons.access_time),
+              title: Text(multiDay ? 'Set time and day' : 'Set time'),
+              onTap: () => Navigator.pop(sheetContext, 'when'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.public_outlined),
+              title: const Text('View website'),
+              onTap: () => Navigator.pop(sheetContext, 'web'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('Rename'),
+              onTap: () => Navigator.pop(sheetContext, 'rename'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline, color: Color(0xFFE05545)),
+              title: const Text(
+                'Remove',
+                style: TextStyle(color: Color(0xFFE05545)),
+              ),
+              onTap: () => Navigator.pop(sheetContext, 'remove'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'primary':
+        selectLocation(index);
+      case 'when':
+        await editWhen(index);
+      case 'web':
+        await openPlacePage(
+          context,
+          api: widget.api,
+          name: place.name,
+          latitude: place.latitude,
+          longitude: place.longitude,
+          website: place.website,
+        );
+      case 'rename':
+        await renameLocation(index);
+      case 'remove':
+        removeLocation(index);
+    }
   }
 
   Future<void> renameLocation(int index) async {
@@ -567,9 +714,7 @@ class _GalaEditorState extends State<GalaEditor> {
       // Keep the previous thumbnail if capturing fails.
     }
     if (!mounted) return;
-    Navigator.pop(
-      context,
-      Gala(
+    var result = Gala(
         id: widget.gala?.id,
         name: name.text.trim(),
         date: date,
@@ -584,11 +729,15 @@ class _GalaEditorState extends State<GalaEditor> {
         weather: weatherText,
         weatherCode: weatherCode,
         thumbnail: thumb,
+        planColor: planColor,
         participantIds: selected.toList(),
-        // The editor doesn't touch expenses, so carry them over unchanged.
+        // Expenses are carried over, minus anyone deleted in this editor.
         expenses: widget.gala?.expenses ?? const [],
-      ),
-    );
+      );
+    for (final id in deletedPeople) {
+      result = withoutParticipant(result, id);
+    }
+    Navigator.pop(context, result);
   }
 
   void message(String text) =>
@@ -633,7 +782,7 @@ class _GalaEditorState extends State<GalaEditor> {
           section('Gala details', [
             TextField(
               controller: name,
-              onChanged: (_) => setState(() {}),
+              onChanged: (_) => refreshPreviewSoon(),
               textCapitalization: TextCapitalization.words,
               decoration: const InputDecoration(
                 labelText: 'Gala name',
@@ -652,10 +801,6 @@ class _GalaEditorState extends State<GalaEditor> {
                 ),
                 child: Text(dateRangeText(date, endDate)),
               ),
-            ),
-            const SizedBox(height: 6),
-            const HintText(
-              'Planning a trip? Pick a range, then give each stop its own day.',
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
@@ -720,12 +865,7 @@ class _GalaEditorState extends State<GalaEditor> {
                 ),
               ],
             ),
-            const SizedBox(height: 8),
-            const HintText(
-              'Tags show on the plan image and in the invite. Separate several with commas.',
-            ),
           ]),
-          section('Weather', [weatherCard()]),
           section('Locations', [
             TextField(
               controller: location,
@@ -803,82 +943,49 @@ class _GalaEditorState extends State<GalaEditor> {
                   children: locations.asMap().entries.map((entry) {
                     final index = entry.key;
                     final place = entry.value;
+                    final primary = activeLocation == index;
                     return ListTile(
                       dense: true,
-                      selected: activeLocation == index,
-                      selectedTileColor: context.brandColor.withAlpha(24),
                       leading: CircleAvatar(
                         backgroundColor: context.brandColor,
                         foregroundColor: context.onBrand,
                         child: Text('${index + 1}'),
                       ),
-                      title: Text(
-                        place.name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                      title: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              place.name,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (primary)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 6),
+                              child: Icon(
+                                Icons.star_rounded,
+                                size: 16,
+                                color: context.brandColor,
+                              ),
+                            ),
+                        ],
                       ),
                       subtitle: Text(
                         [
+                          if (primary) 'Primary',
                           if (multiDay) dayLabel(stopDay(place, date), date),
                           place.time.isEmpty
                               ? 'No time set'
                               : timeLabel(place.time),
-                          if (activeLocation == index) 'Selected',
                         ].join(' · '),
                       ),
-                      onTap: () => selectLocation(index),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            tooltip: multiDay ? 'Set time and day' : 'Set time',
-                            icon: const Icon(Icons.access_time),
-                            onPressed: () => editWhen(index),
-                          ),
-                          PopupMenuButton<String>(
-                            tooltip: 'More',
-                            onSelected: (value) {
-                              switch (value) {
-                                case 'web':
-                                  openPlacePage(
-                                    context,
-                                    api: widget.api,
-                                    name: locations[index].name,
-                                    latitude: locations[index].latitude,
-                                    longitude: locations[index].longitude,
-                                    website: locations[index].website,
-                                  );
-                                case 'rename':
-                                  renameLocation(index);
-                                case 'remove':
-                                  removeLocation(index);
-                              }
-                            },
-                            itemBuilder: (_) => [
-                              const PopupMenuItem(
-                                value: 'web',
-                                child: Text('View website'),
-                              ),
-                              const PopupMenuItem(
-                                value: 'rename',
-                                child: Text('Rename'),
-                              ),
-                              const PopupMenuItem(
-                                value: 'remove',
-                                child: Text('Remove'),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
+                      trailing: Icon(Icons.more_horiz, color: context.muted),
+                      // One clear action: tap a stop to choose what to do.
+                      onTap: () => showStopActions(index),
                     );
                   }).toList(),
                 ),
-              ),
-            if (locations.length > 1)
-              const Padding(
-                padding: EdgeInsets.only(top: 8),
-                child: HintText('Stops are sorted by day and time automatically.'),
               ),
             const SizedBox(height: 10),
             OutlinedButton.icon(
@@ -886,18 +993,14 @@ class _GalaEditorState extends State<GalaEditor> {
               icon: const Icon(Icons.pin_drop_outlined),
               label: const Text('Pin a location on the map'),
             ),
-            if (lat != 0 && lon != 0)
-              const Padding(
-                padding: EdgeInsets.only(top: 8),
-                child: HintText('Location found with OpenStreetMap'),
-              ),
             if (busy) const LinearProgressIndicator(),
           ]),
+          section('Weather', [weatherCard()]),
           section('Nearby local spots', [
             NearbySection(
               api: widget.api,
-              latitude: locations.isEmpty ? 0 : locations.first.latitude,
-              longitude: locations.isEmpty ? 0 : locations.first.longitude,
+              places: locations,
+              primaryIndex: activeLocation,
               onAdd: (place) => addLocation(
                 place.name,
                 place.latitude,
@@ -919,12 +1022,63 @@ class _GalaEditorState extends State<GalaEditor> {
               controller: plan,
               minLines: 3,
               maxLines: 5,
-              onChanged: (_) => setState(() {}),
+              onChanged: (_) => refreshPreviewSoon(),
               decoration: const InputDecoration(
                 labelText: 'What is the plan?',
                 alignLabelWithHint: true,
               ),
             ),
+          ]),
+          section('Participants', [
+            Row(
+              children: [
+                Expanded(
+                  child: HintText(
+                    peopleList.isEmpty
+                        ? 'No participants yet. Add a friend or type a name.'
+                        : 'Select participants or add new ones:',
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: addParticipantDirectly,
+                  icon: const Icon(Icons.person_add_alt_1, size: 18),
+                  label: const Text('Add participants'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: context.brandColor,
+                    textStyle: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: true,
+              onChanged: null,
+              title: Text('$myName (you)'),
+              subtitle: const Text('Host'),
+            ),
+            for (final person in peopleList)
+              Dismissible(
+                key: ValueKey('person-${person.id}'),
+                direction: DismissDirection.endToStart,
+                background: const SwipeDeleteBackground(),
+                confirmDismiss: (_) => confirmDeletePerson(person),
+                onDismissed: (_) => deletePerson(person),
+                child: CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: selected.contains(person.id),
+                  title: Text(person.name.isEmpty ? 'Unnamed' : person.name),
+                  subtitle: person.hasApp
+                      ? const Text('Friend on Outly')
+                      : (person.email.isEmpty ? const Text('Not on Outly') : Text(person.email)),
+                  onChanged: (value) => setState(
+                    () => value == true
+                        ? selected.add(person.id)
+                        : selected.remove(person.id),
+                  ),
+                ),
+              ),
           ]),
           section('Plan image', [
             ClipRRect(
@@ -941,8 +1095,15 @@ class _GalaEditorState extends State<GalaEditor> {
                   plan: plan.text,
                   weatherText: weatherText,
                   weatherCode: weatherCode,
+                  background: planColor,
+                  status: status,
                 ),
               ),
+            ),
+            const SizedBox(height: 12),
+            PlanBackgroundPicker(
+              value: planColor,
+              onChanged: (value) => setState(() => planColor = value),
             ),
             const SizedBox(height: 12),
             Row(
@@ -964,41 +1125,6 @@ class _GalaEditorState extends State<GalaEditor> {
                 ),
               ],
             ),
-          ]),
-          section('Participants', [
-            Row(
-              children: [
-                Expanded(
-                  child: HintText(
-                    peopleList.isEmpty
-                        ? 'No participants yet. Tap "Add participants" to create one.'
-                        : 'Select participants or add new ones:',
-                  ),
-                ),
-                TextButton.icon(
-                  onPressed: addParticipantDirectly,
-                  icon: const Icon(Icons.person_add_alt_1, size: 18),
-                  label: const Text('Add participants'),
-                  style: TextButton.styleFrom(
-                    foregroundColor: context.brandColor,
-                    textStyle: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            for (final person in peopleList)
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                value: selected.contains(person.id),
-                title: Text(person.name.isEmpty ? 'Unnamed' : person.name),
-                subtitle: person.email.isEmpty ? null : Text(person.email),
-                onChanged: (value) => setState(
-                  () => value == true
-                      ? selected.add(person.id)
-                      : selected.remove(person.id),
-                ),
-              ),
           ]),
         ],
       ),
