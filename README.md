@@ -394,9 +394,9 @@ Outly/
 ### Presentation
 
 - **Video presentation:** _Link to follow_
-- https://github.com/JobelynBandola/Outly-AI
+- **AI Repository:** https://github.com/JobelynBandola/Outly-AI
 
-### Data Science and AI
+### Data Science and AI Team
 
 - Bajio, Sandara B.
 - Bandola, Jobelyn G.
