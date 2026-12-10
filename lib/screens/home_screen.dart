@@ -12,6 +12,7 @@ import '../widgets/common.dart';
 import '../widgets/theme_menu.dart';
 import 'gala_detail_page.dart';
 import 'gala_editor.dart';
+import 'insights_screen.dart';
 import 'participants_page.dart';
 
 enum _Filter { all, upcoming, past }
@@ -45,9 +46,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// Returns false if the gala couldn't be saved (e.g. date clash).
   Future<bool> saveGala(Gala gala) async {
-    if (galas.any(
-      (item) => item.id != gala.id && item.overlaps(gala),
-    )) {
+    if (galas.any((item) => item.id != gala.id && item.overlaps(gala))) {
       message(
         'Another gala is already scheduled on ${dateRangeText(gala.date, gala.endDate)}.',
       );
@@ -153,6 +152,14 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Travel insights',
+            icon: const Icon(Icons.insights_outlined),
+            onPressed: () => Navigator.push<void>(
+              context,
+              MaterialPageRoute(builder: (_) => const InsightsScreen()),
+            ),
+          ),
           const ThemeMenuButton(),
         ],
       ),
@@ -204,7 +211,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final shown = switch (filter) {
       _Filter.all => items,
       _Filter.upcoming => upcoming,
-      _Filter.past => items.where((g) => !_isUpcoming(g)).toList().reversed.toList(),
+      _Filter.past =>
+        items.where((g) => !_isUpcoming(g)).toList().reversed.toList(),
     };
     final totalGuests = galas.fold<int>(
       0,
@@ -249,8 +257,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ButtonSegment(value: _Filter.past, label: Text('Past')),
             ],
             selected: {filter},
-            onSelectionChanged: (value) =>
-                setState(() => filter = value.first),
+            onSelectionChanged: (value) => setState(() => filter = value.first),
           ),
           const SizedBox(height: 14),
           if (shown.isEmpty)
@@ -287,7 +294,9 @@ class _HomeScreenState extends State<HomeScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           pill(
-            next == null ? 'MAKE TIME FOR FUN' : whenLabel(next.date, next.endDate),
+            next == null
+                ? 'MAKE TIME FOR FUN'
+                : whenLabel(next.date, next.endDate),
             color: Colors.white,
             background: Colors.white.withAlpha(38),
             icon: next == null ? null : Icons.schedule,
@@ -454,7 +463,10 @@ class _HomeScreenState extends State<HomeScreen> {
                             height: 28,
                             child: PopupMenuButton<String>(
                               padding: EdgeInsets.zero,
-                              icon: Icon(Icons.more_horiz, color: context.muted),
+                              icon: Icon(
+                                Icons.more_horiz,
+                                color: context.muted,
+                              ),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(16),
                               ),
@@ -466,7 +478,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                 }
                               },
                               itemBuilder: (_) => const [
-                                PopupMenuItem(value: 'edit', child: Text('Edit')),
+                                PopupMenuItem(
+                                  value: 'edit',
+                                  child: Text('Edit'),
+                                ),
                                 PopupMenuItem(
                                   value: 'delete',
                                   child: Text('Delete gala'),
@@ -500,10 +515,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   .join(' · '),
                       ),
                       if (gala.weather.isNotEmpty)
-                        infoRow(
-                          weatherIconFor(gala.weatherCode),
-                          gala.weather,
-                        ),
+                        infoRow(weatherIconFor(gala.weatherCode), gala.weather),
                       const SizedBox(height: 10),
                       Wrap(
                         spacing: 6,
