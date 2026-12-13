@@ -15,6 +15,27 @@ The findings support **SDG 8: Decent Work and Economic Growth** because tourism 
 
 ---
 
+## Team and Resources
+
+### Presentation
+
+- **Video presentation:** https://drive.google.com/file/d/1MVv3WjDdakkQMTWjF6RaE9QopiBauoni/view?usp=sharing
+- **AI Repository:** https://github.com/JobelynBandola/Outly-AI
+
+### Data Science and AI Team
+
+- Bajio, Sandara B.
+- Bandola, Jobelyn G.
+- De Los Reyes, Karylle L.
+
+### Outly App Team
+
+- Alvendia, Marjol F.
+- Borillo, Benedict P.
+- Guial, Ron Emmanuel M.
+
+---
+
 ## Table of Contents
 
 1. [Project Summary](#project-summary)
@@ -421,27 +442,6 @@ Outly/
 ├── pubspec.yaml
 └── pubspec.lock
 ```
-
----
-
-## Team and Resources
-
-### Presentation
-
-- **Video presentation:** https://drive.google.com/file/d/1MVv3WjDdakkQMTWjF6RaE9QopiBauoni/view?usp=sharing
-- **AI Repository:** https://github.com/JobelynBandola/Outly-AI
-
-### Data Science and AI Team
-
-- Bajio, Sandara B.
-- Bandola, Jobelyn G.
-- De Los Reyes, Karylle L.
-
-### Outly App Team
-
-- Alvendia, Marjol F.
-- Borillo, Benedict P.
-- Guial, Ron Emmanuel M.
 
 ### Repositories
 
