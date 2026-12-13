@@ -162,44 +162,6 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
     }
   }
 
-  /// Share sheet for friends: a short invite message plus an .ics file, so
-  /// anyone who receives it can add the gala to their own calendar.
-  Future<void> shareWithFriends() async {
-    try {
-      final guests = guestNames();
-      final ics = galaToIcs(gala, guests: guests);
-      final when = gala.isMultiDay
-          ? '${longDateRange(gala.date, gala.endDate)} · ${gala.dayCount} days'
-          : longDate(gala.date);
-      final stops = [
-        for (final stop in gala.places)
-          if (stop.name.trim().isNotEmpty) stop.name.trim(),
-      ];
-      await SharePlus.instance.share(
-        ShareParams(
-          subject: gala.name,
-          text: [
-            "You're invited: ${gala.name}",
-            when,
-            if (stops.isNotEmpty) stops.join(' → '),
-            'Open the attached file to add it to your calendar.',
-          ].join('\n'),
-          files: [
-            XFile.fromData(
-              Uint8List.fromList(utf8.encode(ics)),
-              mimeType: 'text/calendar',
-              name:
-                  '${planFileName(gala.name).replaceAll(RegExp(r'\.\w+$'), '')}.ics',
-            ),
-          ],
-        ),
-      );
-    } on Exception catch (e) {
-      debugPrint('[Outly] share with friends failed: $e');
-      message('Unable to share with friends.');
-    }
-  }
-
   Future<void> shareImage() async {
     try {
       final bytes = await capturePng(planKey, width: 1080);
@@ -267,17 +229,6 @@ class _GalaDetailPageState extends State<GalaDetailPage> {
             headerCard(),
             GroupQuickActions(galaId: gala.id, onOpen: openGroup),
             section('Locations', locationWidgets(), icon: Icons.place_outlined),
-            section('Nearby local spots', [
-              NearbySection(
-                api: widget.api,
-                latitude: gala.places.isEmpty ? 0 : gala.places.first.latitude,
-                longitude: gala.places.isEmpty
-                    ? 0
-                    : gala.places.first.longitude,
-                onAdd: addNearby,
-                isAdded: isAdded,
-              ),
-            ], icon: Icons.storefront_outlined),
             if (gala.plan.trim().isNotEmpty)
               section('Plan', [
                 Card(

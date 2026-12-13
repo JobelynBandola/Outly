@@ -586,6 +586,7 @@ class _HomeScreenState extends State<HomeScreen> {
             color: Colors.white,
             background: Colors.white.withAlpha(38),
             icon: next == null ? null : Icons.schedule,
+          ),
           Padding(
             padding: const EdgeInsets.all(22),
             child: next == null ? heroEmpty() : heroNext(next, places, guests),
