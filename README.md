@@ -428,7 +428,7 @@ Outly/
 
 ### Presentation
 
-- **Video presentation:** _Link to follow_
+- **Video presentation:** https://drive.google.com/file/d/1MVv3WjDdakkQMTWjF6RaE9QopiBauoni/view?usp=sharing
 - **AI Repository:** https://github.com/JobelynBandola/Outly-AI
 
 ### Data Science and AI Team
